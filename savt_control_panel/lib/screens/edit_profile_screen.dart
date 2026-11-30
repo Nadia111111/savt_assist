@@ -5,6 +5,7 @@ import '../widgets/gradient_scaffold.dart';
 import '../widgets/responsive_layout.dart';
 import '../widgets/offline_aware_button.dart';
 import '../widgets/skeletons.dart';
+import '../utils/app_notifications.dart';
 import '../main.dart'; // apiClient, authService
 import 'change_password_screen.dart';
 import 'change_phone_screen.dart';
@@ -124,12 +125,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       authService.clearMeCache();
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Профиль обновлен'),
-            backgroundColor: Colors.green,
-          ),
-        );
+        AppNotifications.show(context, 'Профиль обновлен');
         Navigator.pop(context, updatedData);
       }
     } on DioException catch (e) {
@@ -159,13 +155,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   }
 
   void _showError(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: Colors.red,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    AppNotifications.show(context, message);
   }
 
 

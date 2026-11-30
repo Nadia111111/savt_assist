@@ -5,9 +5,11 @@ import 'dart:async';
 import 'dart:ui';
 import '../services/file_save_helper.dart';
 import '../services/api_client.dart';
+import '../services/chat_service.dart';
+import '../services/download_manager.dart';
 import '../services/upload_service.dart';
 import 'package:open_file/open_file.dart';
-import '../utils/download_helper.dart';
+import '../utils/app_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/intl.dart';
 import '../services/offline_service.dart';
@@ -70,6 +72,7 @@ class _ChatScreenState extends State<ChatScreen> {
   final _audioPlayer = AudioPlayer();
   bool _isRecording = false;
   bool _isRecordLocked = false;
+  bool _isSendingVoice = false;
   Timer? _recordTimer;
   int _recordDurationSeconds = 0;
   String? _currentRecordingPath;
@@ -170,13 +173,10 @@ class _ChatScreenState extends State<ChatScreen> {
        setState(() {
          _messages.removeWhere((m) => m.id == tempId);
        });
-       ScaffoldMessenger.of(context).showSnackBar(
-         const SnackBar(
-           content: Text('Отправка отменена'),
-           backgroundColor: Colors.orange,
-           behavior: SnackBarBehavior.floating,
-           duration: Duration(seconds: 2),
-         ),
+       AppNotifications.show(
+         context,
+         'Отправка отменена',
+         duration: const Duration(seconds: 2),
        );
      }
    }
@@ -218,9 +218,7 @@ class _ChatScreenState extends State<ChatScreen> {
           _currentPinnedIndex = 0;
         });
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Сообщение закреплено')),
-          );
+          AppNotifications.show(context, 'Сообщение закреплено');
         }
       } catch (e) {
         _showError('Не удалось закрепить сообщение: $e');
@@ -242,9 +240,7 @@ class _ChatScreenState extends State<ChatScreen> {
           _currentPinnedIndex = 0;
         });
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Сообщение откреплено')),
-          );
+          AppNotifications.show(context, 'Сообщение откреплено');
         }
       } catch (e) {
         _showError('Не удалось открепить сообщение: $e');
@@ -752,18 +748,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _showError(String message) {
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            message,
-            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500),
-          ),
-          backgroundColor: Colors.red.shade700,
-          behavior: SnackBarBehavior.floating,
-          width: kIsWeb ? 420 : null,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        ),
-      );
+      AppNotifications.show(context, message);
     }
   }
 
@@ -1153,11 +1138,10 @@ Future<void> _deleteSelectedMessages() async {
         _messageController.clear();
         _animateToBottom();
         
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Нет подключения к интернету. Сообщение будет отправлено автоматически при восстановлении связи.'),
-            duration: Duration(seconds: 4),
-          ),
+        AppNotifications.show(
+          context,
+          'Нет подключения к интернету. Сообщение будет отправлено автоматически при восстановлении связи.',
+          duration: const Duration(seconds: 4),
         );
         return;
       }
@@ -1165,14 +1149,14 @@ Future<void> _deleteSelectedMessages() async {
       try {
         final replyId = _replyTo != null ? int.tryParse(_replyTo!.id) : null;
         final res = await chatService.sendTextMessage(_realChatId, text, replyToId: replyId);
+        _updateLastMessageInCache(text, timestamp: res['created_at']?.toString());
         final isScrolledUp = _scrollController.hasClients && _scrollController.offset > 150;
         setState(() {
           final newMsg = ChatMessage.fromJson(res, _myUserId ?? 0);
-          _messages.insert(0, _replyTo != null ? newMsg.copyWith(replyTo: _replyTo) : newMsg);
-          _replyTo = null;
-          if (isScrolledUp) {
-            _unreadMessagesCount++;
-          }
+          _upsertSentMessage(
+            _replyTo != null ? newMsg.copyWith(replyTo: _replyTo) : newMsg,
+            incrementUnreadIfScrolled: isScrolledUp,
+          );
         });
         if (!isScrolledUp) {
           _animateToBottom();
@@ -1566,12 +1550,10 @@ Future<void> _deleteSelectedMessages() async {
       // In record 6.x, hasPermission() requests permission if needed
       // Show a message that user needs to press again after granting
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Разрешение на микрофон получено. Зажмите микрофон ещё раз для записи.'),
-            duration: Duration(seconds: 2),
-            behavior: SnackBarBehavior.floating,
-          ),
+        AppNotifications.show(
+          context,
+          'Разрешение на микрофон получено. Зажмите микрофон ещё раз для записи.',
+          duration: const Duration(seconds: 2),
         );
       }
       return;
@@ -1624,26 +1606,57 @@ Future<void> _deleteSelectedMessages() async {
     });
   }
 
+  String? _inferAttachmentType(ChatAttachment att) {
+    return ChatService.inferAttachmentTypeValues(
+      attachmentType: att.attachmentType,
+      mimeType: att.mimeType,
+      fileName: att.fileName,
+      fileUrl: att.fileUrl,
+      localPath: att.localPath,
+      latitude: att.latitude,
+      longitude: att.longitude,
+      hasAttachmentData: true,
+    );
+  }
+
+  void _upsertSentMessage(ChatMessage msg, {bool incrementUnreadIfScrolled = false}) {
+    final existingIndex = msg.id.isNotEmpty
+        ? _messages.indexWhere((m) => m.id == msg.id)
+        : -1;
+    if (existingIndex != -1) {
+      _messages[existingIndex] = msg;
+    } else {
+      _messages.insert(0, msg);
+      if (incrementUnreadIfScrolled) {
+        _unreadMessagesCount++;
+      }
+    }
+    _replyTo = null;
+  }
+
   Future<void> _stopAndSendRecording() async {
+    if (_isSendingVoice || !_isRecording) return;
     _recordTimer?.cancel();
-    final path = await _audioRecorder.stop();
     final durationSec = _recordDurationSeconds > 0 ? _recordDurationSeconds : 1;
     setState(() {
+      _isSendingVoice = true;
       _isRecording = false;
       _isRecordLocked = false;
       _recordDurationSeconds = 0;
+      _currentRecordingPath = null;
     });
-    
-    if (path != null) {
-      if (!kIsWeb && File(path).existsSync()) {
-        final size = File(path).lengthSync();
-        if (size > UploadService.maxVoiceSizeBytes) {
-          _showError('Файл слишком большой. Максимальный размер голосового сообщения — 25 МБ');
-          return;
+
+    try {
+      final path = await _audioRecorder.stop();
+      if (path != null) {
+        if (!kIsWeb && File(path).existsSync()) {
+          final size = File(path).lengthSync();
+          if (size > UploadService.maxVoiceSizeBytes) {
+            _showError('Файл слишком большой. Максимальный размер голосового сообщения — 25 МБ');
+            return;
+          }
         }
-      }
-      setState(() => _isLoading = true);
-      try {
+        setState(() => _isLoading = true);
         final url = await uploadService.uploadVoice(path);
         final fileName = 'voice_${durationSec}s_${DateTime.now().millisecondsSinceEpoch}.m4a';
         final size = !kIsWeb && File(path).existsSync() ? File(path).lengthSync() : 0;
@@ -1655,21 +1668,36 @@ Future<void> _deleteSelectedMessages() async {
         }];
         final replyId = _replyTo != null ? int.tryParse(_replyTo!.id) : null;
         final res = await chatService.sendMessageWithAttachments(_realChatId, '', atts, replyToId: replyId);
+        _updateLastMessageInCache(
+          '',
+          messageType: 'voice',
+          timestamp: res['created_at']?.toString(),
+        );
         setState(() {
           final newMsg = ChatMessage.fromJson(res, _myUserId ?? 0);
+          final hasAudioAtt = newMsg.attachments.any(_isAudioAttachment);
           final updatedMsg = newMsg.copyWith(
-            voicePath: path,
+            voicePath: hasAudioAtt ? null : path,
             replyTo: _replyTo,
-            attachments: newMsg.attachments.map((a) => a.copyWith(localPath: path)).toList(),
+            attachments: newMsg.attachments
+                .map((a) => _isAudioAttachment(a) ? a.copyWith(localPath: path) : a)
+                .toList(),
           );
-          _messages.insert(0, updatedMsg);
-          _replyTo = null;
+          _upsertSentMessage(updatedMsg);
         });
         _animateToBottom();
-      } catch (e) {
-        _showError('Ошибка отправки голоса: $e');
-      } finally {
-        setState(() => _isLoading = false);
+      }
+    } catch (e) {
+      _showError('Ошибка отправки голоса: $e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _isSendingVoice = false;
+        });
+      } else {
+        _isLoading = false;
+        _isSendingVoice = false;
       }
     }
   }
@@ -1704,51 +1732,45 @@ Future<void> _deleteSelectedMessages() async {
     if (!mounted) return;
     if (att.fileUrl == null) return;
 
-    final progressController = StreamController<double>.broadcast();
-    showDownloadProgressDialog(context, att.fileName, progressController.stream);
+    final taskKey = 'chat_${att.fileUrl ?? att.fileName}';
+    if (DownloadManager.instance.isKeyDownloading(taskKey) ||
+        DownloadManager.instance.isKeyQueued(taskKey)) {
+      DownloadManager.instance.expand();
+      return;
+    }
 
-    try {
-      List<int>? bytes;
-      try {
-        bytes = await uploadService.downloadFile(
-          att.fileUrl!,
-          onProgress: (received, total) {
-            if (total > 0) {
-              progressController.add(received / total);
-            }
-          },
-        );
-      } catch (downloadErr) {
-        debugPrint('Failed to download attachment bytes: $downloadErr');
-        if (kIsWeb) {
-          if (mounted) Navigator.pop(context); // закрываем диалог загрузки
-          final fullUrl = att.fileUrl!.startsWith('http')
-              ? att.fileUrl!
-              : '${ApiClient.baseUrl}${att.fileUrl!.startsWith('/') ? '' : '/'}${att.fileUrl!}';
-          await FileSaveHelper.saveUrl(
-            context: context,
-            url: fullUrl,
-            fileName: att.fileName,
+    await DownloadManager.instance.startDownload(
+      context: context,
+      docId: taskKey.hashCode,
+      taskKey: taskKey,
+      fileName: att.fileName,
+      downloadAction: (cancelToken, onProgress) async {
+        try {
+          return await uploadService.downloadFile(
+            att.fileUrl!,
+            cancelToken: cancelToken,
+            onProgress: onProgress,
           );
-          return;
-        } else {
+        } catch (downloadErr) {
+          if (kIsWeb && !downloadErr.toString().contains('cancelled_by_user')) {
+            final fullUrl = att.fileUrl!.startsWith('http')
+                ? att.fileUrl!
+                : '${ApiClient.baseUrl}${att.fileUrl!.startsWith('/') ? '' : '/'}${att.fileUrl!}';
+            final navCtx = ControlPanelApp.navigatorKey.currentContext ?? context;
+            if (navCtx.mounted) {
+              await FileSaveHelper.saveUrl(
+                context: navCtx,
+                url: fullUrl,
+                fileName: att.fileName,
+              );
+            }
+            return const <int>[];
+          }
           rethrow;
         }
-      }
-
-      if (!mounted) return;
-      Navigator.pop(context); // закрываем диалог загрузки
-
-      final savedPath = await FileSaveHelper.saveFile(
-        context: context,
-        bytes: bytes,
-        fileName: att.fileName,
-      );
-
-      if (!mounted) return;
-
-      if (!kIsWeb) {
-        // Обновляем localPath в сообщении, если найдено
+      },
+      onCompleted: (savedPath) async {
+        if (!mounted || kIsWeb || savedPath.isEmpty) return;
         setState(() {
           for (int i = 0; i < _messages.length; i++) {
             final msg = _messages[i];
@@ -1760,28 +1782,31 @@ Future<void> _deleteSelectedMessages() async {
             }
           }
         });
-
-        final res = await OpenFile.open(savedPath);
-        if (res.type != ResultType.done && mounted) {
-          _showError('Не удалось открыть файл: ${res.message}');
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        try {
-          Navigator.pop(context);
-        } catch (_) {}
-      }
-      _showError('Ошибка скачивания: $e');
-    } finally {
-      progressController.close();
-    }
+      },
+    );
   }
 
   String _getMimeType(String fileName) {
-    if (fileName.toLowerCase().endsWith('.jpg') || fileName.toLowerCase().endsWith('.jpeg')) return 'image/jpeg';
-    if (fileName.toLowerCase().endsWith('.png')) return 'image/png';
-    if (fileName.toLowerCase().endsWith('.pdf')) return 'application/pdf';
+    final lower = fileName.toLowerCase();
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.mp4')) return 'video/mp4';
+    if (lower.endsWith('.mov')) return 'video/quicktime';
+    if (lower.endsWith('.m4a')) return 'audio/m4a';
+    if (lower.endsWith('.mp3')) return 'audio/mpeg';
+    if (lower.endsWith('.pdf')) return 'application/pdf';
+    if (lower.endsWith('.doc')) return 'application/msword';
+    if (lower.endsWith('.docx')) {
+      return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    }
+    if (lower.endsWith('.xls')) return 'application/vnd.ms-excel';
+    if (lower.endsWith('.xlsx')) {
+      return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    }
+    if (lower.endsWith('.txt')) return 'text/plain';
+    if (lower.endsWith('.zip')) return 'application/zip';
     return 'application/octet-stream';
   }
 
@@ -1871,7 +1896,7 @@ Future<void> _deleteSelectedMessages() async {
         AuthImage.cacheBytes(url, bytes);
       } catch (_) {}
 
-      final fileName = path.split('/').last;
+      final fileName = path.split(RegExp(r'[/\\]')).last;
       final size = File(path).lengthSync();
       final atts = [
         {
@@ -1883,11 +1908,14 @@ Future<void> _deleteSelectedMessages() async {
       ];
       final replyId = _replyTo != null ? int.tryParse(_replyTo!.id) : null;
       final res = await chatService.sendMessageWithAttachments(_realChatId, '', atts, replyToId: replyId);
-      _updateLastMessageInCache('📷 Фотография');
+      _updateLastMessageInCache(
+        '',
+        messageType: ChatService.inferAttachmentType(atts.first) ?? 'file',
+        timestamp: res['created_at']?.toString(),
+      );
       setState(() {
         final newMsg = ChatMessage.fromJson(res, _myUserId ?? 0);
-        _messages.insert(0, _replyTo != null ? newMsg.copyWith(replyTo: _replyTo) : newMsg);
-        _replyTo = null;
+        _upsertSentMessage(_replyTo != null ? newMsg.copyWith(replyTo: _replyTo) : newMsg);
       });
       _animateToBottom();
     } catch (e) {
@@ -2122,11 +2150,14 @@ Future<void> _deleteSelectedMessages() async {
         atts,
         replyToId: replyId,
       );
-      _updateLastMessageInCache(messageText.isNotEmpty ? messageText : '📷 Фотография');
+      _updateLastMessageInCache(
+        messageText,
+        messageType: ChatService.inferAttachmentType(atts.first) ?? 'file',
+        timestamp: res['created_at']?.toString(),
+      );
       setState(() {
         final newMsg = ChatMessage.fromJson(res, _myUserId ?? 0);
-        _messages.insert(0, _replyTo != null ? newMsg.copyWith(replyTo: _replyTo) : newMsg);
-        _replyTo = null;
+        _upsertSentMessage(_replyTo != null ? newMsg.copyWith(replyTo: _replyTo) : newMsg);
       });
       _animateToBottom();
     } catch (e) {
@@ -2136,7 +2167,11 @@ Future<void> _deleteSelectedMessages() async {
     }
   }
 
-  Future<void> _updateLastMessageInCache(String text) async {
+  Future<void> _updateLastMessageInCache(
+    String text, {
+    String? messageType,
+    String? timestamp,
+  }) async {
     try {
       final cached = await OfflineService().getCache('user_chats');
       if (cached is List) {
@@ -2145,7 +2180,12 @@ Future<void> _deleteSelectedMessages() async {
           final id = c['id'] is num ? (c['id'] as num).toInt() : int.tryParse(c['id']?.toString() ?? '');
           if (id == _realChatId) {
             c['last_message_text'] = text;
-            c['last_message_at'] = DateTime.now().toIso8601String();
+            c['last_message_at'] = timestamp ?? DateTime.now().toIso8601String();
+            if (messageType != null && messageType.isNotEmpty) {
+              c['last_message_type'] = messageType;
+            } else {
+              c.remove('last_message_type');
+            }
             break;
           }
         }
@@ -2170,11 +2210,9 @@ Future<void> _deleteSelectedMessages() async {
     }
 
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('В буфере обмена нет изображения. Скопируйте изображение и повторите попытку.'),
-          behavior: SnackBarBehavior.floating,
-        ),
+      AppNotifications.show(
+        context,
+        'В буфере обмена нет изображения. Скопируйте изображение и повторите попытку.',
       );
     }
   }
@@ -2268,11 +2306,15 @@ Future<void> _deleteSelectedMessages() async {
         atts,
         replyToId: replyId,
       );
+      _updateLastMessageInCache(
+        '',
+        messageType: 'location',
+        timestamp: res['created_at']?.toString(),
+      );
 
       setState(() {
         final newMsg = ChatMessage.fromJson(res, _myUserId ?? 0);
-        _messages.insert(0, _replyTo != null ? newMsg.copyWith(replyTo: _replyTo) : newMsg);
-        _replyTo = null;
+        _upsertSentMessage(_replyTo != null ? newMsg.copyWith(replyTo: _replyTo) : newMsg);
       });
       _animateToBottom();
     } catch (e) {
@@ -2460,11 +2502,10 @@ Future<void> _deleteSelectedMessages() async {
                   Navigator.pop(context);
                   final textToCopy = msg.text.isNotEmpty ? msg.text : (msg.transcription ?? '');
                   Clipboard.setData(ClipboardData(text: textToCopy));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Текст скопирован в буфер обмена'),
-                      duration: Duration(seconds: 1),
-                    ),
+                  AppNotifications.show(
+                    context,
+                    'Текст скопирован в буфер обмена',
+                    duration: const Duration(seconds: 1),
                   );
                 },
               ),
@@ -2573,11 +2614,10 @@ Future<void> _deleteSelectedMessages() async {
         await chatService.deleteMessage(chatIdToUse, msgId);
         debugPrint('🟢 [ChatScreen] Message $msgId deleted successfully');
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Сообщение удалено'),
-              duration: Duration(seconds: 2),
-            ),
+          AppNotifications.show(
+            context,
+            'Сообщение удалено',
+            duration: const Duration(seconds: 2),
           );
         }
       } catch (e) {
@@ -3089,58 +3129,11 @@ _buildSelectionActionBar(theme),
     return null;
   }
 
-  bool _isImageAttachment(ChatAttachment att) {
-    final path = (att.fileUrl ?? att.localPath ?? '').toLowerCase();
-    final cleanPath = path.split('?').first;
-    final name = att.fileName.toLowerCase();
-    return cleanPath.endsWith('.jpg') ||
-        cleanPath.endsWith('.png') ||
-        cleanPath.endsWith('.jpeg') ||
-        cleanPath.endsWith('.gif') ||
-        cleanPath.endsWith('.webp') ||
-        name.endsWith('.jpg') ||
-        name.endsWith('.jpeg') ||
-        name.endsWith('.png') ||
-        name.endsWith('.gif') ||
-        name.endsWith('.webp') ||
-        (att.mimeType?.startsWith('image/') ?? false);
-  }
+  bool _isImageAttachment(ChatAttachment att) => _inferAttachmentType(att) == 'image';
 
-  bool _isAudioAttachment(ChatAttachment att) {
-    final path = (att.fileUrl ?? att.localPath ?? '').toLowerCase();
-    final cleanPath = path.split('?').first;
-    final name = att.fileName.toLowerCase();
-    return cleanPath.endsWith('.mp3') ||
-        cleanPath.endsWith('.m4a') ||
-        cleanPath.endsWith('.wav') ||
-        cleanPath.endsWith('.ogg') ||
-        cleanPath.endsWith('.aac') ||
-        cleanPath.endsWith('.amr') ||
-        cleanPath.endsWith('.flac') ||
-        name.endsWith('.mp3') ||
-        name.endsWith('.m4a') ||
-        name.endsWith('.wav') ||
-        name.endsWith('.ogg') ||
-        name.endsWith('.aac') ||
-        name.endsWith('.amr') ||
-        name.endsWith('.flac') ||
-        (att.mimeType?.startsWith('audio/') ?? false);
-  }
+  bool _isAudioAttachment(ChatAttachment att) => _inferAttachmentType(att) == 'voice';
 
-  bool _isVideoAttachment(ChatAttachment att) {
-    final path = (att.fileUrl ?? att.localPath ?? '').toLowerCase();
-    final cleanPath = path.split('?').first;
-    final name = att.fileName.toLowerCase();
-    return cleanPath.endsWith('.mp4') ||
-        cleanPath.endsWith('.mov') ||
-        cleanPath.endsWith('.avi') ||
-        cleanPath.endsWith('.mkv') ||
-        name.endsWith('.mp4') ||
-        name.endsWith('.mov') ||
-        name.endsWith('.avi') ||
-        name.endsWith('.mkv') ||
-        (att.mimeType?.startsWith('video/') ?? false);
-  }
+  bool _isVideoAttachment(ChatAttachment att) => _inferAttachmentType(att) == 'video';
 
   Widget _buildTimeRow(ChatMessage msg, Color timeColor, Color textColor) {
     return Row(
@@ -3207,73 +3200,116 @@ _buildSelectionActionBar(theme),
             ? '${(File(att.localPath!).lengthSync() / (1024 * 1024)).toStringAsFixed(1).replaceAll('.', ',')} MB'
             : 'Файл');
     final subtitle = '$sizeStr $ext';
+    final taskKey = 'chat_${att.fileUrl ?? att.fileName}';
 
-    return GestureDetector(
-      onTap: () => _downloadFile(att),
-      child: ConstrainedBox(
-        constraints: isMobile
-            ? const BoxConstraints(minWidth: 150, maxWidth: 210)
-            : const BoxConstraints(minWidth: 210, maxWidth: 260),
-        child: Padding(
-          padding: EdgeInsets.symmetric(vertical: isMobile ? 1 : 2),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Container(
-                width: isMobile ? 34 : 40,
-                height: isMobile ? 34 : 40,
-                decoration: BoxDecoration(
-                  color: msg.isOwn || theme.brightness == Brightness.dark
-                      ? Colors.white
-                      : theme.colorScheme.primary.withValues(alpha: 0.12),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  Icons.insert_drive_file_rounded,
-                  color: iconColor,
-                  size: isMobile ? 18 : 22,
-                ),
-              ),
-              SizedBox(width: isMobile ? 7 : 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      att.fileName,
-                      style: TextStyle(
-                        color: textColor,
-                        fontWeight: FontWeight.bold,
-                        fontSize: isMobile ? 12 : 13,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+    return ValueListenableBuilder<List<DownloadTask>>(
+      valueListenable: DownloadManager.instance.tasksNotifier,
+      builder: (context, _, __) {
+        final isDownloading = DownloadManager.instance.isKeyDownloading(taskKey);
+        final isQueued = DownloadManager.instance.isKeyQueued(taskKey);
+        final currentTask = DownloadManager.instance.currentTaskNotifier.value;
+        final pct = (isDownloading &&
+                currentTask != null &&
+                currentTask.taskKey == taskKey &&
+                currentTask.progress > 0)
+            ? (currentTask.progress * 100).toInt()
+            : null;
+        final displaySubtitle = isDownloading
+            ? (pct != null ? 'Загрузка $pct%...' : 'Загрузка...')
+            : isQueued
+                ? 'В очереди...'
+                : subtitle;
+
+        return GestureDetector(
+          onTap: () => (isDownloading || isQueued)
+              ? DownloadManager.instance.expand()
+              : _downloadFile(att),
+          child: ConstrainedBox(
+            constraints: isMobile
+                ? const BoxConstraints(minWidth: 150, maxWidth: 210)
+                : const BoxConstraints(minWidth: 210, maxWidth: 260),
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: isMobile ? 1 : 2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Container(
+                    width: isMobile ? 34 : 40,
+                    height: isMobile ? 34 : 40,
+                    decoration: BoxDecoration(
+                      color: msg.isOwn || theme.brightness == Brightness.dark
+                          ? Colors.white
+                          : theme.colorScheme.primary.withValues(alpha: 0.12),
+                      shape: BoxShape.circle,
                     ),
-                    const SizedBox(height: 2),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    child: isDownloading
+                        ? Padding(
+                            padding: const EdgeInsets.all(9),
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              value: (currentTask?.taskKey == taskKey &&
+                                      (currentTask?.progress ?? 0) > 0)
+                                  ? currentTask!.progress
+                                  : null,
+                              valueColor: AlwaysStoppedAnimation<Color>(iconColor),
+                            ),
+                          )
+                        : Icon(
+                            isQueued
+                                ? Icons.hourglass_top_rounded
+                                : Icons.insert_drive_file_rounded,
+                            color: iconColor,
+                            size: isMobile ? 18 : 22,
+                          ),
+                  ),
+                  SizedBox(width: isMobile ? 7 : 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          subtitle,
+                          att.fileName,
                           style: TextStyle(
-                            color: textColor.withValues(alpha: 0.75),
-                            fontSize: isMobile ? 10 : 11,
-                            fontWeight: FontWeight.w400,
+                            color: textColor,
+                            fontWeight: FontWeight.bold,
+                            fontSize: isMobile ? 12 : 13,
                           ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                        if (msg.text.trim().isEmpty)
-                          _buildTimeRow(msg, timeColor, textColor),
+                        const SizedBox(height: 2),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                displaySubtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: textColor.withValues(alpha: 0.75),
+                                  fontSize: isMobile ? 10 : 11,
+                                  fontWeight: FontWeight.w400,
+                                ),
+                              ),
+                            ),
+                            if (msg.text.trim().isEmpty) ...[
+                              const SizedBox(width: 4),
+                              _buildTimeRow(msg, timeColor, textColor),
+                            ],
+                          ],
+                        ),
                       ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -3673,44 +3709,10 @@ _buildSelectionActionBar(theme),
                   
                   if (msg.attachments.isNotEmpty)
                     ...msg.attachments.map((att) {
-                      final path = (att.fileUrl ?? att.localPath ?? '').toLowerCase();
-                      final cleanPath = path.split('?').first;
-                      final name = att.fileName.toLowerCase();
-                      final isImage = cleanPath.endsWith('.jpg') || 
-                                      cleanPath.endsWith('.png') || 
-                                      cleanPath.endsWith('.jpeg') ||
-                                      cleanPath.endsWith('.gif') ||
-                                      cleanPath.endsWith('.webp') ||
-                                      name.endsWith('.jpg') ||
-                                      name.endsWith('.jpeg') ||
-                                      name.endsWith('.png') ||
-                                      name.endsWith('.gif') ||
-                                      name.endsWith('.webp') ||
-                                      (att.mimeType?.startsWith('image/') ?? false);
-                      final isAudio = cleanPath.endsWith('.mp3') || 
-                                      cleanPath.endsWith('.m4a') ||
-                                      cleanPath.endsWith('.wav') ||
-                                      cleanPath.endsWith('.ogg') ||
-                                      cleanPath.endsWith('.aac') ||
-                                      cleanPath.endsWith('.amr') ||
-                                      cleanPath.endsWith('.flac') ||
-                                      name.endsWith('.mp3') ||
-                                      name.endsWith('.m4a') ||
-                                      name.endsWith('.wav') ||
-                                      name.endsWith('.ogg') ||
-                                      name.endsWith('.aac') ||
-                                      name.endsWith('.amr') ||
-                                      name.endsWith('.flac') ||
-                                      (att.mimeType?.startsWith('audio/') ?? false);
-                      final isVideo = cleanPath.endsWith('.mp4') || 
-                                      cleanPath.endsWith('.mov') ||
-                                      cleanPath.endsWith('.avi') ||
-                                      cleanPath.endsWith('.mkv') ||
-                                      name.endsWith('.mp4') ||
-                                      name.endsWith('.mov') ||
-                                      name.endsWith('.avi') ||
-                                      name.endsWith('.mkv') ||
-                                      (att.mimeType?.startsWith('video/') ?? false);
+                      final attType = _inferAttachmentType(att);
+                      final isImage = attType == 'image';
+                      final isAudio = attType == 'voice';
+                      final isVideo = attType == 'video';
 
                       if (isImage) {
                         final heroTag = 'image_${msg.id}_${att.fileName}';
@@ -3787,6 +3789,7 @@ _buildSelectionActionBar(theme),
                         return Padding(
                           padding: const EdgeInsets.only(bottom: 2),
                           child: VoiceMessagePlayer(
+                            key: ValueKey('voice_${msg.id}_${att.fileUrl ?? att.localPath ?? att.fileName}'),
                             voiceUrl: att.fileUrl,
                             voicePath: att.localPath,
                             isOwn: msg.isOwn,
@@ -3948,7 +3951,8 @@ _buildSelectionActionBar(theme),
                       }
                     }),
 
-                  if (msg.voiceUrl != null || msg.voicePath != null)
+                  if ((msg.voiceUrl != null || msg.voicePath != null) &&
+                      !msg.attachments.any(_isAudioAttachment))
                     VoiceMessagePlayer(
                       voiceUrl: msg.voiceUrl,
                       voicePath: msg.voicePath,
@@ -4317,7 +4321,7 @@ const Spacer(),
                       ),
                       child: IconButton(
                         icon: const Icon(Icons.arrow_upward_rounded, color: Colors.white, size: 24),
-                        onPressed: _stopAndSendRecording,
+                        onPressed: _isSendingVoice ? null : _stopAndSendRecording,
                       ),
                     ),
                   ],
@@ -4469,11 +4473,10 @@ const Spacer(),
                           }
                         },
                         onTap: () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Зажмите для записи голоса'),
-                              duration: Duration(seconds: 2),
-                            ),
+                          AppNotifications.show(
+                            context,
+                            'Зажмите для записи голоса',
+                            duration: const Duration(seconds: 2),
                           );
                         },
                         child: Container(

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/network_service.dart';
 import '../services/offline_service.dart';
+import '../utils/app_notifications.dart';
 
 class ConnectionNotificationWrapper extends StatefulWidget {
   final Widget child;
@@ -64,20 +65,14 @@ class _ConnectionNotificationWrapperState
   void _onQueueLimit() {
     final msg = OfflineService.queueLimitNotifier.value;
     if (msg != null && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(msg),
-          backgroundColor: Colors.orange.shade800,
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 5),
-          action: SnackBarAction(
-            label: 'Очистить',
-            textColor: Colors.white,
-            onPressed: () async {
-              await OfflineService().clearAllQueues();
-            },
-          ),
-        ),
+      AppNotifications.show(
+        context,
+        msg,
+        duration: const Duration(seconds: 5),
+        actionLabel: 'Очистить',
+        onAction: () async {
+          await OfflineService().clearAllQueues();
+        },
       );
     }
   }
@@ -145,117 +140,42 @@ class _ConnectionNotificationWrapperState
             left: 16,
             right: 16,
             bottom: 40,
-            child: Dismissible(
-              key: UniqueKey(),
-              direction: DismissDirection.horizontal,
-              onDismissed: (_) {
-                _syncDismissTimer?.cancel();
-                setState(() {
-                  _syncMessage = null;
-                });
-                OfflineService.syncedCountNotifier.value = 0;
-              },
-              child: Material(
-                color: Colors.transparent,
-                child: AnimatedOpacity(
-                  opacity: _syncMessage != null ? 1.0 : 0.0,
-                  duration: const Duration(milliseconds: 250),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: Colors.orange.shade800,
-                      borderRadius: BorderRadius.circular(16),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.2),
-                          blurRadius: 12,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.info_outline,
-                            color: Colors.white, size: 20),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            _syncMessage!,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+            child: Material(
+              color: Colors.transparent,
+              child: AppSwipeableNotificationBanner(
+                key: ValueKey('sync_${_syncMessage!}'),
+                message: _syncMessage!,
+                leadingIcon: Icons.info_outline,
+                onDismissed: () {
+                  _syncDismissTimer?.cancel();
+                  setState(() {
+                    _syncMessage = null;
+                  });
+                  OfflineService.syncedCountNotifier.value = 0;
+                },
               ),
             ),
           ),
-        // Toast для online/offline статуса (убирается свайпом влево или вправо)
+        // Toast для online/offline статуса (убирается свайпом в любую сторону, кроме вверх)
         if (_showToast)
           Positioned(
             left: 16,
             right: 16,
             bottom: 40,
-            child: Dismissible(
-              key: UniqueKey(),
-              direction: DismissDirection.horizontal,
-              onDismissed: (_) {
-                _dismissTimer?.cancel();
-                setState(() {
-                  _showToast = false;
-                });
-              },
-              child: Material(
-                color: Colors.transparent,
-                child: AnimatedOpacity(
-                  opacity: _showToast ? 1.0 : 0.0,
-                  duration: const Duration(milliseconds: 250),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: _isToastOnline
-                          ? const Color(0xFF10B981)
-                          : Colors.orange.shade800,
-                      borderRadius: BorderRadius.circular(16),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.2),
-                          blurRadius: 12,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          _isToastOnline ? Icons.wifi : Icons.wifi_off,
-                          color: Colors.white,
-                          size: 20,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            _isToastOnline
-                                ? 'Подключение восстановлено. Вы снова в сети!'
-                                : 'Соединение потеряно. Переход в оффлайн-режим.',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+            child: Material(
+              color: Colors.transparent,
+              child: AppSwipeableNotificationBanner(
+                key: ValueKey('conn_$_isToastOnline'),
+                message: _isToastOnline
+                    ? 'Подключение восстановлено. Вы снова в сети!'
+                    : 'Соединение потеряно. Переход в оффлайн-режим.',
+                leadingIcon: _isToastOnline ? Icons.wifi : Icons.wifi_off,
+                onDismissed: () {
+                  _dismissTimer?.cancel();
+                  setState(() {
+                    _showToast = false;
+                  });
+                },
               ),
             ),
           ),

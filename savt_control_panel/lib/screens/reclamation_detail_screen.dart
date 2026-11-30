@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:open_file/open_file.dart';
 import '../theme/app_spacing.dart';
+import '../utils/app_notifications.dart';
 import '../widgets/gradient_scaffold.dart';
 import '../models/reclamations.dart';
 import '../widgets/skeletons.dart';
@@ -166,9 +167,7 @@ class _ReclamationDetailScreenState extends State<ReclamationDetailScreen> {
   }
 
   void _showSnackBar(String text) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(text), behavior: SnackBarBehavior.floating),
-    );
+    AppNotifications.show(context, text);
   }
 
   String _formatDate(DateTime? dt) {

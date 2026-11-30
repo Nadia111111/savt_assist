@@ -5,6 +5,7 @@ import 'package:open_file/open_file.dart';
 import '../theme/app_spacing.dart';
 import '../services/cabinet_service.dart';
 import '../services/file_save_helper.dart';
+import '../utils/app_notifications.dart';
 import '../utils/download_helper.dart';
 import '../widgets/gradient_scaffold.dart';
 import '../widgets/skeletons.dart';
@@ -215,15 +216,11 @@ class _AllDocumentsScreenState extends State<AllDocumentsScreen> {
   }
 
   void _showError(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), backgroundColor: Colors.red),
-    );
+    AppNotifications.show(context, message);
   }
 
   void _showSuccess(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), backgroundColor: Colors.green),
-    );
+    AppNotifications.show(context, message);
   }
 
   @override

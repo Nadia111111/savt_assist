@@ -9,6 +9,7 @@ import '../widgets/gradient_scaffold.dart';
 import '../widgets/responsive_layout.dart';
 import '../widgets/offline_aware_button.dart';
 import '../services/upload_service.dart';
+import '../utils/app_notifications.dart';
 import '../main.dart'; // authService, uploadService, reclamationsService
 
 class CreateReclamationScreen extends StatefulWidget {
@@ -560,13 +561,7 @@ class _CreateReclamationScreenState extends State<CreateReclamationScreen> {
   }
 
   void _showError(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: AppColors.error,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    AppNotifications.show(context, message);
   }
 
   @override

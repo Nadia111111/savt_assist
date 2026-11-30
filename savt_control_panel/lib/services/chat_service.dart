@@ -11,8 +11,351 @@ class ChatService {
   final ApiClient _apiClient;
   final OfflineService _offlineService = OfflineService();
   static final Map<int, DateTime> _recentlyMarkedReadChatIds = {};
+  static final Map<int, Map<String, String>> _lastMessageMetaMemory = {};
+  static const String _lastMessageMetaCacheKey = 'chat_last_message_meta_v1';
 
   ChatService(this._apiClient);
+
+  static String? inferAttachmentTypeValues({
+    String? attachmentType,
+    String? mimeType,
+    String? fileName,
+    String? fileUrl,
+    String? localPath,
+    Object? latitude,
+    Object? longitude,
+    bool hasAttachmentData = false,
+  }) {
+    final attType = (attachmentType ?? '').toLowerCase();
+    final mime = (mimeType ?? '').toLowerCase();
+    final name = (fileName ?? '').toLowerCase();
+    final path = ((fileUrl?.isNotEmpty == true ? fileUrl : localPath) ?? '')
+        .toLowerCase()
+        .split('?')
+        .first;
+
+    final hasCoords = latitude != null && longitude != null;
+    if (attType.contains('location') || attType.contains('geo') || hasCoords) {
+      return 'location';
+    }
+
+    bool matchesExt(List<String> exts) =>
+        exts.any((ext) => name.endsWith(ext) || path.endsWith(ext));
+
+    if (attType.contains('voice') ||
+        attType.contains('audio') ||
+        mime.startsWith('audio/') ||
+        matchesExt(const ['.m4a', '.mp3', '.wav', '.ogg', '.aac', '.amr', '.flac', '.opus'])) {
+      return 'voice';
+    }
+    if (attType.contains('video') ||
+        mime.startsWith('video/') ||
+        matchesExt(const ['.mp4', '.mov', '.avi', '.mkv', '.webm', '.3gp', '.flv', '.m4v'])) {
+      return 'video';
+    }
+    if (attType.contains('image') ||
+        attType.contains('photo') ||
+        mime.startsWith('image/') ||
+        matchesExt(const ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.heic', '.heif'])) {
+      return 'image';
+    }
+    if (hasAttachmentData ||
+        attType.isNotEmpty ||
+        mime.isNotEmpty ||
+        name.isNotEmpty ||
+        path.isNotEmpty) {
+      return 'file';
+    }
+    return null;
+  }
+
+  static String? inferAttachmentType(Map<String, dynamic> att) {
+    return inferAttachmentTypeValues(
+      attachmentType: (att['attachment_type'] ?? att['type'])?.toString(),
+      mimeType: att['mime_type']?.toString(),
+      fileName: att['file_name']?.toString(),
+      fileUrl: att['file_url']?.toString(),
+      localPath: att['local_path']?.toString(),
+      latitude: att['latitude'],
+      longitude: att['longitude'],
+      hasAttachmentData: att.isNotEmpty,
+    );
+  }
+
+  static String? inferMessageAttachmentType(Map<String, dynamic> msg) {
+    final directType = (msg['last_message_type'] ??
+            msg['last_message_attachment_type'] ??
+            msg['last_attachment_type'] ??
+            msg['message_type'] ??
+            msg['type'] ??
+            '')
+        .toString()
+        .toLowerCase();
+    if (directType.isNotEmpty) {
+      if (directType.contains('location') || directType.contains('geo')) return 'location';
+      if (directType.contains('voice') || directType.contains('audio')) return 'voice';
+      if (directType.contains('video')) return 'video';
+      if (directType.contains('image') || directType.contains('photo')) return 'image';
+      if (directType.contains('file') ||
+          directType.contains('doc') ||
+          directType.contains('attachment')) {
+        return 'file';
+      }
+    }
+
+    final voiceUrl = msg['voice_url']?.toString();
+    if (voiceUrl != null && voiceUrl.isNotEmpty) {
+      return 'voice';
+    }
+
+    final attachments = msg['attachments'];
+    if (attachments is List && attachments.isNotEmpty) {
+      String? fallbackType;
+      for (final item in attachments) {
+        if (item is Map) {
+          final inferred = inferAttachmentType(Map<String, dynamic>.from(item));
+          if (inferred != null && inferred != 'file') {
+            return inferred;
+          }
+          fallbackType ??= inferred;
+        }
+      }
+      return fallbackType ?? 'file';
+    }
+
+    final nestedLast = msg['last_message'];
+    if (nestedLast is Map) {
+      return inferMessageAttachmentType(Map<String, dynamic>.from(nestedLast));
+    }
+    return null;
+  }
+
+  static String formatLastMessagePreview(Map<String, dynamic> chat) {
+    final text = chat['last_message_text']?.toString().trim();
+    if (text != null && text.isNotEmpty) {
+      return text;
+    }
+    if (chat['last_message_at'] != null) {
+      final type = inferMessageAttachmentType(chat) ?? '';
+      switch (type) {
+        case 'voice':
+          return '🎤 Голосовое сообщение';
+        case 'location':
+          return '📍 Геолокация';
+        case 'video':
+          return '🎥 Видеозапись';
+        case 'image':
+          return '📷 Фотография';
+        case 'file':
+          return '📎 Файл';
+        default:
+          return '📎 Вложение';
+      }
+    }
+    return 'Нет сообщений';
+  }
+
+  static List<Map<String, dynamic>> _extractMessagesList(dynamic data) {
+    Iterable? rawList;
+    if (data is List) {
+      rawList = data;
+    } else if (data is Map) {
+      final list = data['items'] ?? data['data'] ?? data['messages'];
+      if (list is List) {
+        rawList = list;
+      }
+    }
+    if (rawList == null) return [];
+    return rawList
+        .where((e) => e is Map && e['deleted_at'] == null)
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
+  static Map<String, dynamic>? _pickNewestMessage(List<Map<String, dynamic>> messages) {
+    if (messages.isEmpty) return null;
+    if (messages.length == 1) return messages.first;
+    var best = messages.first;
+    var bestTime = DateTime.tryParse(best['created_at']?.toString() ?? '')?.toUtc();
+    for (final m in messages.skip(1)) {
+      final dt = DateTime.tryParse(m['created_at']?.toString() ?? '')?.toUtc();
+      if (dt != null && (bestTime == null || dt.isAfter(bestTime))) {
+        best = m;
+        bestTime = dt;
+      }
+    }
+    return best;
+  }
+
+  static bool _isSameTimestamp(String? a, String? b) {
+    if (a == null || b == null) return false;
+    final normA = a.trim();
+    final normB = b.trim();
+    if (normA.isEmpty || normB.isEmpty) return false;
+    if (normA == normB) return true;
+    final dtA = DateTime.tryParse(normA);
+    final dtB = DateTime.tryParse(normB);
+    if (dtA == null || dtB == null) return false;
+    return dtA.toUtc().difference(dtB.toUtc()).abs().inSeconds <= 2;
+  }
+
+  Future<void> rememberChatLastMessageType(
+    int chatId, {
+    String? createdAt,
+    String? type,
+    String? text,
+  }) async {
+    if (chatId <= 0) return;
+    if ((type == null || type.isEmpty) && (text == null || text.isEmpty)) return;
+    _lastMessageMetaMemory[chatId] = {
+      if (createdAt != null && createdAt.isNotEmpty) 'at': createdAt,
+      if (type != null && type.isNotEmpty) 'type': type,
+      if (text != null && text.isNotEmpty) 'text': text,
+    };
+    try {
+      final encoded = _lastMessageMetaMemory.map(
+        (key, value) => MapEntry(key.toString(), value),
+      );
+      await _offlineService.saveCache(_lastMessageMetaCacheKey, encoded);
+    } catch (_) {}
+  }
+
+  Future<void> _hydrateLastMessageMetaMemory() async {
+    if (_lastMessageMetaMemory.isNotEmpty) return;
+    try {
+      final cached = await _offlineService.getCache(_lastMessageMetaCacheKey);
+      if (cached is Map) {
+        for (final entry in cached.entries) {
+          final id = int.tryParse(entry.key.toString());
+          if (id != null && entry.value is Map) {
+            _lastMessageMetaMemory[id] = Map<String, String>.from(
+              (entry.value as Map).map(
+                (k, v) => MapEntry(k.toString(), v?.toString() ?? ''),
+              ),
+            );
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  void _rememberFromMessageMap(
+    int chatId,
+    Map<String, dynamic> msg, {
+    List<Map<String, dynamic>>? fallbackAttachments,
+  }) {
+    final createdAt = msg['created_at']?.toString();
+    final text = msg['text']?.toString().trim();
+    var inferred = inferMessageAttachmentType(msg);
+    if (inferred == null && fallbackAttachments != null && fallbackAttachments.isNotEmpty) {
+      inferred = inferMessageAttachmentType({'attachments': fallbackAttachments});
+    }
+    if (inferred != null || (text != null && text.isNotEmpty)) {
+      rememberChatLastMessageType(
+        chatId,
+        createdAt: createdAt,
+        type: inferred,
+        text: text,
+      );
+    }
+  }
+
+  Future<void> _resolveMissingLastMessageTypes(List<Map<String, dynamic>> chats) async {
+    await _hydrateLastMessageMetaMemory();
+    final unresolved = <Map<String, dynamic>>[];
+
+    for (final c in chats) {
+      final lastText = c['last_message_text']?.toString().trim();
+      final lastAt = c['last_message_at']?.toString();
+      if (lastAt == null || (lastText != null && lastText.isNotEmpty)) {
+        continue;
+      }
+
+      final id = c['id'] is num
+          ? (c['id'] as num).toInt()
+          : int.tryParse(c['id']?.toString() ?? '');
+      if (id == null) continue;
+
+      final existingType = inferMessageAttachmentType(c);
+      if (existingType != null) {
+        c['last_message_type'] = existingType;
+        await rememberChatLastMessageType(id, createdAt: lastAt, type: existingType);
+        continue;
+      }
+
+      final mem = _lastMessageMetaMemory[id];
+      if (mem != null && _isSameTimestamp(mem['at'], lastAt)) {
+        final cachedType = mem['type'];
+        final cachedText = mem['text'];
+        if (cachedType != null && cachedType.isNotEmpty) {
+          c['last_message_type'] = cachedType;
+          continue;
+        }
+        if (cachedText != null && cachedText.isNotEmpty) {
+          c['last_message_text'] = cachedText;
+          continue;
+        }
+      }
+
+      if (!kIsWeb) {
+        try {
+          final cachedMsgs = await DbService.instance.getCachedMessages(id);
+          if (cachedMsgs != null && cachedMsgs.isNotEmpty) {
+            final newestCached = _pickNewestMessage(cachedMsgs);
+            if (newestCached != null &&
+                _isSameTimestamp(newestCached['created_at']?.toString(), lastAt)) {
+              final inferred = inferMessageAttachmentType(newestCached);
+              if (inferred != null) {
+                c['last_message_type'] = inferred;
+                await rememberChatLastMessageType(id, createdAt: lastAt, type: inferred);
+                continue;
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      unresolved.add(c);
+    }
+
+    const batchSize = 5;
+    for (var i = 0; i < unresolved.length; i += batchSize) {
+      final batch = unresolved.skip(i).take(batchSize).toList();
+      await Future.wait(batch.map((c) async {
+        final id = c['id'] is num
+            ? (c['id'] as num).toInt()
+            : int.tryParse(c['id']?.toString() ?? '');
+        if (id == null) return;
+        try {
+          final res = await _apiClient.dio.get(
+            '/chats/$id/messages',
+            queryParameters: {'limit': 1},
+          );
+          final msgs = _extractMessagesList(res.data);
+          final newest = _pickNewestMessage(msgs);
+          if (newest == null) return;
+
+          final inferred = inferMessageAttachmentType(newest);
+          final msgText = newest['text']?.toString().trim();
+          final createdAt = newest['created_at']?.toString() ?? c['last_message_at']?.toString();
+
+          if (inferred != null) {
+            c['last_message_type'] = inferred;
+          }
+          if ((msgText != null && msgText.isNotEmpty) &&
+              (c['last_message_text']?.toString().trim().isEmpty ?? true)) {
+            c['last_message_text'] = msgText;
+          }
+          await rememberChatLastMessageType(
+            id,
+            createdAt: createdAt,
+            type: inferred,
+            text: msgText,
+          );
+        } catch (_) {}
+      }));
+    }
+  }
 
   Future<List<Map<String, dynamic>>> getChats({
     String? chatType,
@@ -129,6 +472,7 @@ class ChatService {
       }
 
       print('🔵 [ChatService] getChats result count=${result.length}');
+      await _resolveMissingLastMessageTypes(result);
       // Кэшируем список чатов
       await _cacheChats(result);
       final totalUnread = result.fold<int>(0, (sum, c) => sum + ((c['unread_count'] as num?)?.toInt() ?? 0));
@@ -309,25 +653,12 @@ class ChatService {
       if (response.statusCode == 204) return null;
       if (response.data == null) return null;
 
-      final data = response.data;
-      List<Map<String, dynamic>> messages = [];
-
-      if (data is List) {
-        messages = data
-            .where((e) => e is Map && e['deleted_at'] == null)
-            .map((e) => Map<String, dynamic>.from(e as Map))
-            .toList();
-      } else if (data is Map) {
-        final list = data['items'] ?? data['data'] ?? data['messages'];
-        if (list is List) {
-          messages = list
-              .where((e) => e is Map && e['deleted_at'] == null)
-              .map((e) => Map<String, dynamic>.from(e as Map))
-              .toList();
-        }
-      }
-
+      final messages = _extractMessagesList(response.data);
       if (beforeId == null) {
+        final newest = _pickNewestMessage(messages);
+        if (newest != null) {
+          _rememberFromMessageMap(chatId, newest);
+        }
         // Кэшируем только первую страницу
         await DbService.instance.cacheMessages(chatId, messages);
       }
@@ -374,6 +705,12 @@ class ChatService {
         '/chats/$chatId/messages',
         data: data,
       );
+      if (response.data is Map) {
+        _rememberFromMessageMap(
+          chatId,
+          Map<String, dynamic>.from(response.data as Map),
+        );
+      }
       return response.data;
     } on DioException catch (e) {
       throw _handleError(e);
@@ -400,6 +737,13 @@ class ChatService {
         '/chats/$chatId/messages',
         data: data,
       );
+      if (response.data is Map) {
+        _rememberFromMessageMap(
+          chatId,
+          Map<String, dynamic>.from(response.data as Map),
+          fallbackAttachments: attachments,
+        );
+      }
       return response.data;
     } on DioException catch (e) {
       throw _handleError(e);

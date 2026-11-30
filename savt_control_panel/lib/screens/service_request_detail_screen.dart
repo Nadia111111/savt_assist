@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../theme/app_spacing.dart';
+import '../utils/app_notifications.dart';
 import '../services/service_request_service.dart';
 import '../widgets/gradient_scaffold.dart';
 import '../widgets/animated_card.dart';
@@ -115,9 +116,7 @@ class _ServiceRequestDetailScreenState extends State<ServiceRequestDetailScreen>
   }
 
   void _showError(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), backgroundColor: Colors.red),
-    );
+    AppNotifications.show(context, message);
   }
 
   String _statusText(String status) {

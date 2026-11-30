@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import '../theme/app_spacing.dart';
+import '../utils/app_notifications.dart';
 import '../widgets/bottom_nav_bar.dart';
 
 class DrawingLine {
@@ -107,9 +108,7 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Ошибка сохранения рисунка: $e')),
-        );
+        AppNotifications.show(context, 'Ошибка сохранения рисунка: $e');
       }
     }
   }
@@ -212,81 +211,84 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
     return Container(
       color: Colors.black.withValues(alpha: 0.9),
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.base, horizontal: AppSpacing.lg),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.brush, color: Colors.white70, size: 18),
-              const SizedBox(width: 10),
-              Expanded(
-                child: SliderTheme(
-                  data: SliderTheme.of(context).copyWith(
-                    activeTrackColor: _selectedColor,
-                    inactiveTrackColor: Colors.white24,
-                    thumbColor: Colors.white,
-                    overlayColor: _selectedColor.withValues(alpha: 0.2),
-                  ),
-                  child: Slider(
-                    value: _selectedWidth,
-                    min: 1.0,
-                    max: 20.0,
-                    onChanged: (val) {
-                      setState(() {
-                        _selectedWidth = val;
-                      });
-                    },
-                  ),
-                ),
-              ),
-              Text(
-                '${_selectedWidth.toInt()} px',
-                style: const TextStyle(color: Colors.white70, fontSize: 12),
-              ),
-            ],
-          ),
-          gapH12,
-          SizedBox(
-            height: 40,
-            child: ListView.builder(
-              scrollDirection: Axis.horizontal,
-              itemCount: _palette.length,
-              itemBuilder: (context, index) {
-                final color = _palette[index];
-                final isSelected = _selectedColor == color;
-                return GestureDetector(
-                  onTap: () {
-                    setState(() {
-                      _selectedColor = color;
-                    });
-                  },
-                  child: Container(
-                    margin: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(
-                      color: color,
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: isSelected ? Colors.white : Colors.white24,
-                        width: isSelected ? 3.0 : 1.0,
-                      ),
-                      boxShadow: isSelected
-                          ? [
-                              BoxShadow(
-                                color: color.withValues(alpha: 0.6),
-                                blurRadius: 8,
-                                spreadRadius: 1,
-                              )
-                            ]
-                          : null,
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.brush, color: Colors.white70, size: 18),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      activeTrackColor: _selectedColor,
+                      inactiveTrackColor: Colors.white24,
+                      thumbColor: Colors.white,
+                      overlayColor: _selectedColor.withValues(alpha: 0.2),
+                    ),
+                    child: Slider(
+                      value: _selectedWidth,
+                      min: 1.0,
+                      max: 20.0,
+                      onChanged: (val) {
+                        setState(() {
+                          _selectedWidth = val;
+                        });
+                      },
                     ),
                   ),
-                );
-              },
+                ),
+                Text(
+                  '${_selectedWidth.toInt()} px',
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+              ],
             ),
-          ),
-        ],
+            gapH12,
+            SizedBox(
+              height: 40,
+              child: ListView.builder(
+                scrollDirection: Axis.horizontal,
+                itemCount: _palette.length,
+                itemBuilder: (context, index) {
+                  final color = _palette[index];
+                  final isSelected = _selectedColor == color;
+                  return GestureDetector(
+                    onTap: () {
+                      setState(() {
+                        _selectedColor = color;
+                      });
+                    },
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: color,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: isSelected ? Colors.white : Colors.white24,
+                          width: isSelected ? 3.0 : 1.0,
+                        ),
+                        boxShadow: isSelected
+                            ? [
+                                BoxShadow(
+                                  color: color.withValues(alpha: 0.6),
+                                  blurRadius: 8,
+                                  spreadRadius: 1,
+                                )
+                              ]
+                            : null,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

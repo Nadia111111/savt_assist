@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import '../theme/app_spacing.dart';
+import '../utils/app_notifications.dart';
 import '../widgets/animated_background.dart';
 import '../main.dart';
 import '../widgets/bottom_nav_bar.dart';
@@ -75,9 +76,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   Future<void> _sendSmsCode() async {
     final phoneError = _validatePhone(_phoneController.text);
     if (phoneError != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(phoneError), backgroundColor: Colors.red),
-      );
+      AppNotifications.show(context, phoneError);
       return;
     }
 
@@ -95,17 +94,14 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         _canResend = false;
       });
       _startResendTimer();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Если номер зарегистрирован и подключён Telegram-бот, мы отправили код'),
-            backgroundColor: Colors.green),
+      AppNotifications.show(
+        context,
+        'Если номер зарегистрирован и подключён Telegram-бот, мы отправили код',
       );
     } catch (e) {
       if (!mounted) return;
       setState(() => _isLoading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
-      );
+      AppNotifications.show(context, e.toString());
     }
   }
 
@@ -114,11 +110,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     final code = _smsCodeController.text.trim();
 
     if (code.length != 6) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Введите 6-значный код'),
-            backgroundColor: Colors.red),
-      );
+      AppNotifications.show(context, 'Введите 6-значный код');
       setState(() => _isVerifyingCode = false);
       return;
     }
@@ -127,11 +119,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       _isVerifyingCode = false;
       _verificationStep = 3;
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-          content: Text('Код принят, введите новый пароль'),
-          backgroundColor: Colors.green),
-    );
+    AppNotifications.show(context, 'Код принят, введите новый пароль');
   }
 
   Future<void> _resetPassword() async {
@@ -140,16 +128,11 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
 
     final passwordError = _validatePassword(newPassword);
     if (passwordError != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(passwordError), backgroundColor: Colors.red),
-      );
+      AppNotifications.show(context, passwordError);
       return;
     }
     if (newPassword != confirmPassword) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Пароли не совпадают'), backgroundColor: Colors.red),
-      );
+      AppNotifications.show(context, 'Пароли не совпадают');
       return;
     }
 
@@ -161,20 +144,14 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     try {
       await authService.passwordResetComplete(fullPhone, code, newPassword);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Пароль успешно изменён'),
-            backgroundColor: Colors.green),
-      );
+      AppNotifications.show(context, 'Пароль успешно изменён');
       await Future.delayed(const Duration(seconds: 1));
       if (mounted) {
         Navigator.pushReplacementNamed(context, '/auth');
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
-      );
+      AppNotifications.show(context, e.toString());
     } finally {
       if (mounted) setState(() => _isResetting = false);
     }
@@ -767,9 +744,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Не удалось войти как гость. Попробуйте позже.'),
-              backgroundColor: Colors.red),
+        AppNotifications.show(
+          context,
+          'Не удалось войти как гость. Попробуйте позже.',
         );
       }
     }

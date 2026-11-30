@@ -579,6 +579,17 @@ class _ControlPanelAppState extends State<ControlPanelApp> {
         iconColor: const Color(0xFF64748B),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: const Color(0xFF0A7AC2),
+        contentTextStyle: const TextStyle(
+          color: Colors.white,
+          fontSize: 14,
+          fontWeight: FontWeight.w500,
+        ),
+        actionTextColor: Colors.white,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
       textTheme: const TextTheme(
         bodyMedium: TextStyle(fontSize: 14, height: 1.5),
         bodyLarge: TextStyle(fontSize: 16, height: 1.5),
@@ -710,6 +721,17 @@ class _ControlPanelAppState extends State<ControlPanelApp> {
         textColor: onSurface,
         iconColor: const Color(0xFF94A3B8),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: const Color(0xFF0A7AC2),
+        contentTextStyle: const TextStyle(
+          color: Colors.white,
+          fontSize: 14,
+          fontWeight: FontWeight.w500,
+        ),
+        actionTextColor: Colors.white,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
       textTheme: const TextTheme(
         bodyMedium: TextStyle(fontSize: 14, height: 1.5),
@@ -843,7 +865,13 @@ class _ControlPanelAppState extends State<ControlPanelApp> {
               case '/onboarding':
                 return _buildRoute(const OnboardingScreen());
               case '/auth':
-                return _buildRoute(const AuthPage());
+                final authArgs = settings.arguments;
+                final bool isRegister = authArgs is Map &&
+                    (authArgs['mode'] == 'register' ||
+                        authArgs['register'] == true);
+                return _buildRoute(AuthPage(initialLoginMode: !isRegister));
+              case '/register':
+                return _buildRoute(const AuthPage(initialLoginMode: false));
               case '/forgot-password':
                 return _buildRoute(const ForgotPasswordScreen());
               case '/register-request':
@@ -857,10 +885,17 @@ class _ControlPanelAppState extends State<ControlPanelApp> {
               case '/edit-profile':
                 return _buildRoute(const EditProfileScreen());
               case '/favorites':
+                if (_isGuestModeSafe) {
+                  return _buildRoute(
+                      MainNavigationContainer(key: MainNavigationContainer.globalKey, initialTab: 0));
+                }
                 return _buildRoute(const FavoritesScreen());
               case '/knowledge':
                 return _buildRoute(
-                    MainNavigationContainer(key: MainNavigationContainer.globalKey, initialTab: 1));
+                    MainNavigationContainer(
+                      key: MainNavigationContainer.globalKey,
+                      initialTab: _isGuestModeSafe ? 0 : 1,
+                    ));
               case '/about-us':
                 return _buildRoute(
                     MainNavigationContainer(key: MainNavigationContainer.globalKey, initialTab: 1));

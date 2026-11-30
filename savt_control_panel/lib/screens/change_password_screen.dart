@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import '../theme/app_spacing.dart';
 import '../widgets/gradient_scaffold.dart';
+import '../utils/app_notifications.dart';
 import '../main.dart'; // authService
 
 class ChangePasswordScreen extends StatefulWidget {
@@ -72,21 +73,11 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
   }
 
   void _showError(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-          content: Text(message),
-          backgroundColor: Colors.red,
-          behavior: SnackBarBehavior.floating),
-    );
+    AppNotifications.show(context, message);
   }
 
   void _showSuccess(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-          content: Text(message),
-          backgroundColor: Colors.green,
-          behavior: SnackBarBehavior.floating),
-    );
+    AppNotifications.show(context, message);
   }
 
   @override

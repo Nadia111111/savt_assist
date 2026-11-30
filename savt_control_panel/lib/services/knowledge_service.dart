@@ -117,11 +117,13 @@ class KnowledgeService {
   Future<List<int>> downloadKbAttachmentBytes(
     int articleId,
     int attachmentId, {
+    CancelToken? cancelToken,
     void Function(int sent, int total)? onProgress,
   }) async {
     try {
       final response = await _apiClient.dio.get(
         '/kb/articles/$articleId/attachments/$attachmentId/download',
+        cancelToken: cancelToken,
         options: Options(
           responseType: ResponseType.bytes,
           receiveTimeout: const Duration(seconds: 60),
@@ -131,6 +133,9 @@ class KnowledgeService {
       );
       return response.data as List<int>;
     } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) {
+        rethrow;
+      }
       throw _handleError(e);
     }
   }

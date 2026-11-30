@@ -8,6 +8,8 @@ import '../widgets/animated_card.dart';
 import '../widgets/skeletons.dart';
 import '../widgets/responsive_layout.dart';
 import '../services/preferences_service.dart';
+import '../services/chat_service.dart';
+import '../utils/app_notifications.dart';
 import '../main.dart';
 
 class ChatsScreen extends StatefulWidget {
@@ -136,12 +138,9 @@ class ChatsScreenState extends State<ChatsScreen> with SingleTickerProviderState
            _isLoading = false;
          });
          if (cached.isNotEmpty) {
-           ScaffoldMessenger.of(context).showSnackBar(
-             SnackBar(
-               content: const Text('Сервер временно недоступен (ошибка 500). Показаны сохранённые чаты.'),
-               backgroundColor: Colors.orange.shade800,
-               behavior: SnackBarBehavior.floating,
-             ),
+           AppNotifications.show(
+             context,
+             'Сервер временно недоступен (ошибка 500). Показаны сохранённые чаты.',
            );
          }
        }
@@ -161,13 +160,10 @@ class ChatsScreenState extends State<ChatsScreen> with SingleTickerProviderState
     } catch (e) {
       if (mounted) {
         final cleanMsg = e.toString().replaceFirst('Exception: ', '');
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(cleanMsg),
-            backgroundColor: AppColors.error,
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 4),
-          ),
+        AppNotifications.show(
+          context,
+          cleanMsg,
+          duration: const Duration(seconds: 4),
         );
       }
     }
@@ -229,20 +225,14 @@ class ChatsScreenState extends State<ChatsScreen> with SingleTickerProviderState
 
     if (mounted) {
       if (hasError) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Не удалось изменить закрепление для некоторых чатов'),
-            backgroundColor: Colors.red,
-          ),
+        AppNotifications.show(
+          context,
+          'Не удалось изменить закрепление для некоторых чатов',
         );
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-                shouldPin ? 'Чат(ы) закреплены' : 'Чат(ы) откреплены'),
-            backgroundColor: Colors.green,
-            behavior: SnackBarBehavior.floating,
-          ),
+        AppNotifications.show(
+          context,
+          shouldPin ? 'Чат(ы) закреплены' : 'Чат(ы) откреплены',
         );
       }
     }
@@ -266,12 +256,7 @@ class ChatsScreenState extends State<ChatsScreen> with SingleTickerProviderState
     }).toList();
 
     if (deletable.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Чат техподдержки нельзя удалить'),
-          backgroundColor: Colors.orange,
-        ),
-      );
+      AppNotifications.show(context, 'Чат техподдержки нельзя удалить');
       _exitSelectionMode();
       return;
     }
@@ -318,19 +303,9 @@ class ChatsScreenState extends State<ChatsScreen> with SingleTickerProviderState
 
     if (!mounted) return;
     if (hasError) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Не удалось удалить некоторые чаты'),
-          backgroundColor: Colors.red,
-        ),
-      );
+      AppNotifications.show(context, 'Не удалось удалить некоторые чаты');
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Чат(ы) успешно удалены'),
-          backgroundColor: Colors.green,
-        ),
-      );
+      AppNotifications.show(context, 'Чат(ы) успешно удалены');
     }
   }
 
@@ -610,24 +585,7 @@ class ChatsScreenState extends State<ChatsScreen> with SingleTickerProviderState
   }
 
   String _getLastMessagePreview(Map<String, dynamic> chat) {
-    final text = chat['last_message_text']?.toString().trim();
-    if (text != null && text.isNotEmpty) {
-      return text;
-    }
-    if (chat['last_message_at'] != null) {
-      final type = (chat['last_message_type'] ?? '').toString().toLowerCase();
-      if (type.contains('voice') || type.contains('audio')) {
-        return '🎤 Голосовое сообщение';
-      }
-      if (type.contains('video')) {
-        return '🎥 Видеозапись';
-      }
-      if (type.contains('file') || type.contains('doc')) {
-        return '📎 Файл';
-      }
-      return '📷 Фотография';
-    }
-    return 'Нет сообщений';
+    return ChatService.formatLastMessagePreview(chat);
   }
 
   Widget _buildChatCard(Map<String, dynamic> chat, int index) {

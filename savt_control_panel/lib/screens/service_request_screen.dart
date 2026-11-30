@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_colors.dart';
+import '../utils/app_notifications.dart';
 import '../widgets/gradient_scaffold.dart';
 import '../widgets/responsive_layout.dart';
 import '../models/cabinet.dart';
@@ -230,12 +231,7 @@ class _ServiceRequestScreenState extends State<ServiceRequestScreen> {
   }
 
   void _showError(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-          content: Text(message),
-          backgroundColor: Colors.red,
-          behavior: SnackBarBehavior.floating),
-    );
+    AppNotifications.show(context, message);
   }
 
   @override

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../services/notification_service.dart';
+import '../utils/app_notifications.dart';
 import '../widgets/gradient_scaffold.dart';
 import '../widgets/responsive_layout.dart';
 import '../widgets/skeletons.dart';
@@ -130,13 +131,10 @@ class _NotificationSettingsScreenState extends State<NotificationSettingsScreen>
 
   void _showError(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: Colors.red,
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 4),
-      ),
+    AppNotifications.show(
+      context,
+      message,
+      duration: const Duration(seconds: 4),
     );
   }
 

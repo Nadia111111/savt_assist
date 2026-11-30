@@ -9,7 +9,9 @@ import '../theme/app_spacing.dart';
 import '../services/file_save_helper.dart';
 import '../services/api_client.dart';
 import 'package:path_provider/path_provider.dart';
-import '../utils/download_helper.dart';
+import 'package:open_file/open_file.dart';
+import '../services/download_manager.dart';
+import '../utils/app_notifications.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:intl/intl.dart';
 import '../models/chat_message.dart';
@@ -157,12 +159,7 @@ class _SharedMediaScreenState extends State<SharedMediaScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Ошибка обновления: $e'),
-            backgroundColor: AppColors.error,
-          ),
-        );
+        AppNotifications.show(context, 'Ошибка обновления: $e');
       }
     }
   }
@@ -282,68 +279,62 @@ class _SharedMediaScreenState extends State<SharedMediaScreen> {
 
   Future<void> _downloadFile(ChatAttachment attachment) async {
     if (attachment.fileUrl == null) return;
-    final progressController = StreamController<double>();
-    try {
-      showDownloadProgressDialog(context, attachment.fileName, progressController.stream);
-      List<int>? bytes;
-      try {
-        bytes = await uploadService.downloadFile(
-          attachment.fileUrl!,
-          onProgress: (sent, total) {
-            if (total > 0) {
-              progressController.add(sent / total);
-            }
-          },
-        );
-      } catch (downloadErr) {
-        debugPrint('Failed to download media bytes: $downloadErr');
-        if (kIsWeb) {
-          if (mounted) Navigator.pop(context); // Close progress dialog
-          final fullUrl = attachment.fileUrl!.startsWith('http')
-              ? attachment.fileUrl!
-              : '${ApiClient.baseUrl}${attachment.fileUrl!.startsWith('/') ? '' : '/'}${attachment.fileUrl!}';
-          await FileSaveHelper.saveUrl(
-            context: context,
-            url: fullUrl,
-            fileName: attachment.fileName,
+    if (!kIsWeb) {
+      final existingPath =
+          await FileSaveHelper.getLocalFilePath(attachment.fileName);
+      if (existingPath != null && await File(existingPath).exists()) {
+        final res = await OpenFile.open(existingPath);
+        if (res.type != ResultType.done && mounted) {
+          _showError('Не удалось открыть файл: ${res.message}');
+        }
+        return;
+      }
+    }
+    if (!mounted) return;
+
+    final taskKey = 'chat_${attachment.fileUrl ?? attachment.fileName}';
+    if (DownloadManager.instance.isKeyDownloading(taskKey) ||
+        DownloadManager.instance.isKeyQueued(taskKey)) {
+      DownloadManager.instance.expand();
+      return;
+    }
+
+    await DownloadManager.instance.startDownload(
+      context: context,
+      docId: taskKey.hashCode,
+      taskKey: taskKey,
+      fileName: attachment.fileName,
+      downloadAction: (cancelToken, onProgress) async {
+        try {
+          return await uploadService.downloadFile(
+            attachment.fileUrl!,
+            cancelToken: cancelToken,
+            onProgress: onProgress,
           );
-          return;
-        } else {
+        } catch (downloadErr) {
+          if (kIsWeb && !downloadErr.toString().contains('cancelled_by_user')) {
+            final fullUrl = attachment.fileUrl!.startsWith('http')
+                ? attachment.fileUrl!
+                : '${ApiClient.baseUrl}${attachment.fileUrl!.startsWith('/') ? '' : '/'}${attachment.fileUrl!}';
+            final navCtx = ControlPanelApp.navigatorKey.currentContext ?? context;
+            if (navCtx.mounted) {
+              await FileSaveHelper.saveUrl(
+                context: navCtx,
+                url: fullUrl,
+                fileName: attachment.fileName,
+              );
+            }
+            return const <int>[];
+          }
           rethrow;
         }
-      }
-
-      if (!mounted) return;
-      Navigator.pop(context); // Close progress dialog
-
-      await FileSaveHelper.saveFile(
-        context: context,
-        bytes: bytes,
-        fileName: attachment.fileName,
-      );
-    } catch (e) {
-      if (mounted) {
-        try {
-          Navigator.pop(context);
-        } catch (_) {}
-      }
-      _showError('Ошибка скачивания: $e');
-    } finally {
-      progressController.close();
-    }
+      },
+    );
   }
 
   void _showError(String text) {
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(text, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500)),
-          backgroundColor: AppColors.error,
-          behavior: SnackBarBehavior.floating,
-          width: kIsWeb ? 420 : null,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        ),
-      );
+      AppNotifications.show(context, text);
     }
   }
 
@@ -649,8 +640,10 @@ class _SharedMediaScreenState extends State<SharedMediaScreen> {
                           icon: const Icon(Icons.copy, size: 16, color: Colors.grey),
                           onPressed: () {
                             Clipboard.setData(ClipboardData(text: url));
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Ссылка скопирована в буфер обмена'), duration: Duration(seconds: 1)),
+                            AppNotifications.show(
+                              context,
+                              'Ссылка скопирована в буфер обмена',
+                              duration: const Duration(seconds: 1),
                             );
                           },
                         ),

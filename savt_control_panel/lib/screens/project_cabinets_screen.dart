@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:open_file/open_file.dart';
 import '../theme/app_colors.dart';
+import '../utils/app_notifications.dart';
 import '../theme/app_spacing.dart';
 import '../widgets/gradient_scaffold.dart';
 import '../widgets/animated_card.dart';
@@ -91,25 +92,16 @@ class _ProjectCabinetsScreenState extends State<ProjectCabinetsScreen>
       );
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Заявка на добавление шкафа отправлена'),
-            backgroundColor: AppColors.success,
-            behavior: SnackBarBehavior.floating,
-          ),
+        AppNotifications.show(
+          context,
+          'Заявка на добавление шкафа отправлена',
         );
         _commentController.clear();
         _loadProjectDetails();
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Ошибка: $e'),
-            backgroundColor: AppColors.error,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        AppNotifications.show(context, 'Ошибка: $e');
       }
     } finally {
       if (mounted) {
@@ -160,13 +152,7 @@ class _ProjectCabinetsScreenState extends State<ProjectCabinetsScreen>
             errStr.contains('404') ||
             errStr.contains('не найден') ||
             errStr.contains('недоступен')) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Проект больше недоступен'),
-              backgroundColor: Colors.orange,
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
+          AppNotifications.show(context, 'Проект больше недоступен');
           Navigator.pop(context, true);
           return;
         }
@@ -222,23 +208,17 @@ class _ProjectCabinetsScreenState extends State<ProjectCabinetsScreen>
       if (!kIsWeb) {
         final result = await OpenFile.open(localPath);
         if (result.type != ResultType.done && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Не удалось открыть файл: ${result.message}'),
-              behavior: SnackBarBehavior.floating,
-              backgroundColor: AppColors.error,
-            ),
+          AppNotifications.show(
+            context,
+            'Не удалось открыть файл: ${result.message}',
           );
         }
       }
     } else {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Файл не найден. Пожалуйста, скачайте его заново.'),
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: AppColors.error,
-          ),
+        AppNotifications.show(
+          context,
+          'Файл не найден. Пожалуйста, скачайте его заново.',
         );
       }
     }
@@ -352,23 +332,14 @@ class _ProjectCabinetsScreenState extends State<ProjectCabinetsScreen>
           setState(() {
             doc['access_requested'] = true;
           });
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Запрос на доступ успешно отправлен'),
-              backgroundColor: AppColors.success,
-              behavior: SnackBarBehavior.floating,
-            ),
+          AppNotifications.show(
+            context,
+            'Запрос на доступ успешно отправлен',
           );
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Ошибка отправки запроса: $e'),
-              backgroundColor: AppColors.error,
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
+          AppNotifications.show(context, 'Ошибка отправки запроса: $e');
         }
       }
     }
@@ -412,13 +383,10 @@ class _ProjectCabinetsScreenState extends State<ProjectCabinetsScreen>
         await cabinetService.unpinCabinet(cabId);
       }
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(newPinned ? 'Шкаф закреплен' : 'Шкаф откреплен'),
-            backgroundColor: Colors.green,
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 2),
-          ),
+        AppNotifications.show(
+          context,
+          newPinned ? 'Шкаф закреплен' : 'Шкаф откреплен',
+          duration: const Duration(seconds: 2),
         );
       }
     } catch (e) {
@@ -431,13 +399,7 @@ class _ProjectCabinetsScreenState extends State<ProjectCabinetsScreen>
             return c;
           }).toList();
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Ошибка изменения закрепления: $e'),
-            backgroundColor: Colors.red,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        AppNotifications.show(context, 'Ошибка изменения закрепления: $e');
       }
     }
   }

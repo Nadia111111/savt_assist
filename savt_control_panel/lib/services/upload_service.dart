@@ -217,6 +217,7 @@ class UploadService {
   /// Скачивание любого файла по его URL на сервере (например, из чата)
   Future<List<int>> downloadFile(
     String fileUrl, {
+    CancelToken? cancelToken,
     void Function(int sent, int total)? onProgress,
   }) async {
     try {
@@ -229,6 +230,7 @@ class UploadService {
         try {
           final response = await _apiClient.dio.get<dynamic>(
             fullUrl,
+            cancelToken: cancelToken,
             options: Options(
               responseType: ResponseType.bytes,
               headers: {'Accept': '*/*'},
@@ -240,6 +242,7 @@ class UploadService {
             return bytes;
           }
         } catch (dioErr) {
+          if (dioErr is DioException && CancelToken.isCancel(dioErr)) rethrow;
           debugPrint('⚠️ [UploadService] direct _apiClient.dio download failed: $dioErr');
         }
 
@@ -251,6 +254,7 @@ class UploadService {
           ));
           final response = await webDio.get<dynamic>(
             fullUrl,
+            cancelToken: cancelToken,
             options: Options(
               responseType: ResponseType.bytes,
             ),
@@ -261,6 +265,7 @@ class UploadService {
             return bytes;
           }
         } catch (webDioErr) {
+          if (webDioErr is DioException && CancelToken.isCancel(webDioErr)) rethrow;
           debugPrint('⚠️ [UploadService] webDio download failed: $webDioErr');
         }
 
@@ -272,6 +277,7 @@ class UploadService {
             final response = await _apiClient.dio.get<dynamic>(
               '/upload/download',
               queryParameters: {'url': downloadPath},
+              cancelToken: cancelToken,
               options: Options(
                 responseType: ResponseType.bytes,
               ),
@@ -282,6 +288,7 @@ class UploadService {
               return bytes;
             }
           } catch (e) {
+            if (e is DioException && CancelToken.isCancel(e)) rethrow;
             debugPrint('⚠️ [UploadService] fallback /upload/download failed: $e');
           }
         }
@@ -294,6 +301,7 @@ class UploadService {
         await _apiClient.dio.download(
           fullUrl,
           tempFile.path,
+          cancelToken: cancelToken,
           options: Options(
             headers: {},
           ),
@@ -302,6 +310,7 @@ class UploadService {
         final bytes = await tempFile.readAsBytes();
         return bytes;
       } catch (nativeErr) {
+        if (nativeErr is DioException && CancelToken.isCancel(nativeErr)) rethrow;
         debugPrint('⚠️ [UploadService] native download failed: $nativeErr, checking /upload/download...');
         final uri = Uri.tryParse(fullUrl);
         final isPhotoAsset = uri != null &&
@@ -316,6 +325,7 @@ class UploadService {
           final response = await _apiClient.dio.get<dynamic>(
             '/upload/download',
             queryParameters: {'url': downloadPath},
+            cancelToken: cancelToken,
             options: Options(responseType: ResponseType.bytes),
             onReceiveProgress: onProgress,
           );
@@ -331,6 +341,7 @@ class UploadService {
         } catch (_) {}
       }
     } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) rethrow;
       throw _handleError(e);
     }
   }

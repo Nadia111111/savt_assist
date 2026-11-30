@@ -13,9 +13,11 @@ import '../services/auth_service.dart';
 import '../services/preferences_service.dart';
 import '../widgets/bottom_nav_bar.dart';
 import '../utils/phone_helper.dart';
+import '../utils/app_notifications.dart';
 
 class AuthPage extends StatefulWidget {
-  const AuthPage({super.key});
+  final bool initialLoginMode;
+  const AuthPage({super.key, this.initialLoginMode = true});
 
   @override
   State<AuthPage> createState() => _AuthPageState();
@@ -48,7 +50,7 @@ class _AuthPageState extends State<AuthPage>
   Map<String, dynamic>? _lastStartResult;
   bool _isRestoringDraft = false;
 
-  bool _isLoginMode = true;
+  late bool _isLoginMode;
   bool _isPasswordVisible = false;
   bool _isLoading = false;
   String _userType = 'private';
@@ -115,6 +117,7 @@ class _AuthPageState extends State<AuthPage>
   @override
   void initState() {
     super.initState();
+    _isLoginMode = widget.initialLoginMode;
     WidgetsBinding.instance.addObserver(this);
     AppNavState.instance.setRouteExcluded(true);
     AppNavState.instance.pushConfig(
@@ -926,25 +929,11 @@ class _AuthPageState extends State<AuthPage>
   }
 
   void _showErrorSnackBar(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: Colors.red,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      ),
-    );
+    AppNotifications.show(context, message);
   }
 
   void _showSuccessSnackBar(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: Colors.green,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      ),
-    );
+    AppNotifications.show(context, message);
   }
 
   Future<void> _showPrivacyPolicyDialog() async {

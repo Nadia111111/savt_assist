@@ -59,11 +59,13 @@ class FileSaveHelper {
     required BuildContext context,
     required List<int> bytes,
     required String fileName,
+    bool showNotification = true,
   }) async {
     return FileSaveHelperPlatform.saveFile(
       context: context,
       bytes: bytes,
       fileName: fileName,
+      showNotification: showNotification,
     );
   }
 

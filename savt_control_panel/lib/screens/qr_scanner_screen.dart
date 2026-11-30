@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import '../utils/app_notifications.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../widgets/gradient_scaffold.dart';
 import '../widgets/responsive_layout.dart';
@@ -312,9 +313,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
   }
 
   void _showError(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), backgroundColor: Colors.red),
-    );
+    AppNotifications.show(context, message);
   }
 
   Future<void> _handleManualSubmit() async {

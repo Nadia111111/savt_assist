@@ -1,6 +1,7 @@
 import 'dart:html' as html;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import '../utils/app_notifications.dart';
 
 class FileSaveHelperPlatform {
   static Future<String> getStorageDirectory() async {
@@ -24,6 +25,7 @@ class FileSaveHelperPlatform {
     required BuildContext context,
     required List<int> bytes,
     required String fileName,
+    bool showNotification = true,
   }) async {
     final mimeType = getMimeType(fileName);
     final blob = html.Blob([Uint8List.fromList(bytes)], mimeType);
@@ -42,7 +44,7 @@ class FileSaveHelperPlatform {
       html.Url.revokeObjectUrl(url);
     });
 
-    if (context.mounted) {
+    if (showNotification && context.mounted) {
       _showSnackBar(context, 'Файл загружается: $fileName', Colors.green);
     }
 
@@ -78,13 +80,11 @@ class FileSaveHelperPlatform {
 
   static void _showSnackBar(BuildContext context, String text, Color bgColor) {
     if (!context.mounted) return;
-    try {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(text),
-        backgroundColor: bgColor,
-        duration: const Duration(seconds: 4),
-      ));
-    } catch (_) {}
+    AppNotifications.show(
+      context,
+      text,
+      duration: const Duration(seconds: 4),
+    );
   }
 
   static String getMimeType(String fileName) {

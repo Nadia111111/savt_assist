@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import '../utils/app_notifications.dart';
 import '../widgets/gradient_scaffold.dart';
 import '../widgets/animated_card.dart';
 import '../widgets/skeletons.dart';
@@ -177,13 +178,7 @@ class ShuListScreenState extends State<ShuListScreen>
           setState(() {
             _isLoading = false;
           });
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Не удалось обновить данные: $e'),
-              backgroundColor: Colors.orange,
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
+          AppNotifications.show(context, 'Не удалось обновить данные: $e');
         } else if (!_isOnline) {
           setState(() {
             _error = 'Нет подключения к интернету. Данные не загружены ранее.';
@@ -252,20 +247,13 @@ class ShuListScreenState extends State<ShuListScreen>
 
     if (!mounted) return;
     if (hasError) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Не удалось убрать некоторые шкафы'),
-          backgroundColor: Colors.red,
-        ),
-      );
+      AppNotifications.show(context, 'Не удалось убрать некоторые шкафы');
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(isSingle
-              ? 'Шкаф успешно убран'
-              : 'Выбранные шкафы успешно убраны'),
-          backgroundColor: Colors.green,
-        ),
+      AppNotifications.show(
+        context,
+        isSingle
+            ? 'Шкаф успешно убран'
+            : 'Выбранные шкафы успешно убраны',
       );
     }
   }
@@ -322,20 +310,13 @@ class ShuListScreenState extends State<ShuListScreen>
 
     if (!mounted) return;
     if (hasError) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Не удалось выйти из некоторых проектов'),
-          backgroundColor: Colors.red,
-        ),
-      );
+      AppNotifications.show(context, 'Не удалось выйти из некоторых проектов');
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(isSingle
-              ? 'Вы вышли из проекта "$singleName"'
-              : 'Вы успешно вышли из выбранных проектов'),
-          backgroundColor: Colors.green,
-        ),
+      AppNotifications.show(
+        context,
+        isSingle
+            ? 'Вы вышли из проекта "$singleName"'
+            : 'Вы успешно вышли из выбранных проектов',
       );
     }
   }
@@ -420,21 +401,14 @@ class ShuListScreenState extends State<ShuListScreen>
 
     if (mounted) {
       if (hasError) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content:
-                Text('Не удалось изменить закрепление для некоторых элементов'),
-            backgroundColor: Colors.red,
-          ),
+        AppNotifications.show(
+          context,
+          'Не удалось изменить закрепление для некоторых элементов',
         );
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content:
-                Text(shouldPin ? 'Элементы закреплены' : 'Элементы откреплены'),
-            backgroundColor: Colors.green,
-            behavior: SnackBarBehavior.floating,
-          ),
+        AppNotifications.show(
+          context,
+          shouldPin ? 'Элементы закреплены' : 'Элементы откреплены',
         );
       }
     }
@@ -460,13 +434,10 @@ class ShuListScreenState extends State<ShuListScreen>
         await cabinetService.unpinCabinet(cabId);
       }
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(newPinned ? 'Шкаф закреплен' : 'Шкаф откреплен'),
-            backgroundColor: Colors.green,
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 2),
-          ),
+        AppNotifications.show(
+          context,
+          newPinned ? 'Шкаф закреплен' : 'Шкаф откреплен',
+          duration: const Duration(seconds: 2),
         );
       }
     } catch (e) {
@@ -479,13 +450,7 @@ class ShuListScreenState extends State<ShuListScreen>
             return c;
           }).toList();
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Ошибка изменения закрепления: $e'),
-            backgroundColor: Colors.red,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        AppNotifications.show(context, 'Ошибка изменения закрепления: $e');
       }
     }
   }
@@ -1056,12 +1021,9 @@ class ShuListScreenState extends State<ShuListScreen>
                           (e.response?.statusCode == 404 &&
                               cabinet.projectId != null)) {
                         if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Проект больше недоступен'),
-                              backgroundColor: Colors.orange,
-                              behavior: SnackBarBehavior.floating,
-                            ),
+                          AppNotifications.show(
+                            context,
+                            'Проект больше недоступен',
                           );
                           _loadCabinets(forceRefresh: true, showLoading: false);
                         }
@@ -1069,11 +1031,7 @@ class ShuListScreenState extends State<ShuListScreen>
                         Navigator.pushNamed(
                             context, '/shu-detail/${cabinet.cabinetId}');
                       } else if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                              content: Text('Ошибка открытия чата: $e'),
-                              backgroundColor: Colors.red),
-                        );
+                        AppNotifications.show(context, 'Ошибка открытия чата: $e');
                       }
                     }
                   },

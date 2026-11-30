@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:open_file/open_file.dart';
 import '../theme/app_spacing.dart';
+import '../utils/app_notifications.dart';
 import '../services/file_save_helper.dart';
 import '../utils/download_helper.dart';
 import '../widgets/gradient_scaffold.dart';
@@ -313,25 +314,11 @@ class _MyDocumentsScreenState extends State<MyDocumentsScreen> {
   }
 
   void _showError(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: Colors.red,
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 3),
-      ),
-    );
+    AppNotifications.show(context, message);
   }
 
   void _showSuccess(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: const Color(0xFF10B981),
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 3),
-      ),
-    );
+    AppNotifications.show(context, message);
   }
 
   IconData _getFileIcon(String? ext) {

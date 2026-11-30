@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../theme/app_colors.dart';
+import '../utils/app_notifications.dart';
 import '../widgets/gradient_scaffold.dart';
 import '../widgets/skeletons.dart';
 import '../main.dart'; // chatService
@@ -180,21 +181,15 @@ class _NotesScreenState extends State<NotesScreen> {
     final note = _notes[index];
     await Clipboard.setData(ClipboardData(text: note['text']));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-          content: Text('Текст заметки скопирован'),
-          behavior: SnackBarBehavior.floating,
-          duration: Duration(seconds: 2)),
+    AppNotifications.show(
+      context,
+      'Текст заметки скопирован',
+      duration: const Duration(seconds: 2),
     );
   }
 
   void _showError(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-          content: Text(message),
-          backgroundColor: AppColors.error,
-          behavior: SnackBarBehavior.floating),
-    );
+    AppNotifications.show(context, message);
   }
 
   String _formatTime(String? isoTime) {

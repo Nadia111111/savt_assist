@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import '../theme/app_spacing.dart';
+import '../utils/app_notifications.dart';
 import '../widgets/animated_background.dart';
 import '../widgets/bottom_nav_bar.dart';
 import '../utils/phone_helper.dart';
@@ -53,25 +54,19 @@ class _PasswordResetRequestScreenState extends State<PasswordResetRequestScreen>
   Future<void> _submitRequest() async {
     final phoneError = _validatePhone(_phoneController.text);
     if (phoneError != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(phoneError), backgroundColor: Colors.red),
-      );
+      AppNotifications.show(context, phoneError);
       return;
     }
 
     final passwordError = _validatePassword(_newPasswordController.text);
     if (passwordError != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(passwordError), backgroundColor: Colors.red),
-      );
+      AppNotifications.show(context, passwordError);
       return;
     }
 
     final confirmError = _validateConfirmPassword(_confirmPasswordController.text);
     if (confirmError != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(confirmError), backgroundColor: Colors.red),
-      );
+      AppNotifications.show(context, confirmError);
       return;
     }
 
@@ -89,18 +84,14 @@ class _PasswordResetRequestScreenState extends State<PasswordResetRequestScreen>
 
       setState(() => _isSubmitted = true);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Заявка отправлена. Администратор рассмотрит её, о решении сообщим'),
-            backgroundColor: Colors.green,
-          ),
+        AppNotifications.show(
+          context,
+          'Заявка отправлена. Администратор рассмотрит её, о решении сообщим',
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
-        );
+        AppNotifications.show(context, e.toString());
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -568,9 +559,9 @@ class _PasswordResetRequestScreenState extends State<PasswordResetRequestScreen>
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Не удалось войти как гость. Попробуйте позже.'),
-              backgroundColor: Colors.red),
+        AppNotifications.show(
+          context,
+          'Не удалось войти как гость. Попробуйте позже.',
         );
       }
     }

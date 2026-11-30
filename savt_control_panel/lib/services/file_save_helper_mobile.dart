@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:gal/gal.dart';
 import '../main.dart'; // uploadService
+import '../utils/app_notifications.dart';
 
 class FileSaveHelperPlatform {
   static const MethodChannel _downloadsChannel = MethodChannel('com.savt.savt_control_panel/downloads');
@@ -45,6 +46,7 @@ class FileSaveHelperPlatform {
     required BuildContext context,
     required List<int> bytes,
     required String fileName,
+    bool showNotification = true,
   }) async {
     final lowercaseName = fileName.toLowerCase();
     final isImage = lowercaseName.endsWith('.jpg') ||
@@ -72,12 +74,12 @@ class FileSaveHelperPlatform {
         }
         if (isImage) {
           await Gal.putImage(secureFile.path);
-          if (context.mounted) {
+          if (showNotification && context.mounted) {
             _showSnackBar(context, 'Изображение сохранено в Галерею!', Colors.green);
           }
         } else {
           await Gal.putVideo(secureFile.path);
-          if (context.mounted) {
+          if (showNotification && context.mounted) {
             _showSnackBar(context, 'Видео сохранено в Галерею!', Colors.green);
           }
         }
@@ -98,7 +100,7 @@ class FileSaveHelperPlatform {
         });
         if (result != null && result.isNotEmpty) {
           savedToDownloads = true;
-          if (context.mounted) {
+          if (showNotification && context.mounted) {
             _showSnackBar(context, 'Файл сохранён в папку «Загрузки»: $fileName', Colors.green);
           }
         }
@@ -117,7 +119,7 @@ class FileSaveHelperPlatform {
             }
             final publicFile = File('${publicDir.path}/$fileName');
             await publicFile.writeAsBytes(bytes);
-            if (context.mounted) {
+            if (showNotification && context.mounted) {
               _showSnackBar(context, 'Файл сохранён в папку «Загрузки»: $fileName', Colors.green);
             }
             savedToDownloads = true;
@@ -127,10 +129,10 @@ class FileSaveHelperPlatform {
         }
       }
 
-      if (!savedToDownloads && context.mounted) {
+      if (showNotification && !savedToDownloads && context.mounted) {
         _showSnackBar(context, 'Файл сохранён: $fileName', Colors.green);
       }
-    } else if (context.mounted) {
+    } else if (showNotification && context.mounted) {
       // iOS - files saved in Documents folder are visible in iOS Files app
       _showSnackBar(context, 'Файл сохранён в Документы: $fileName', Colors.green);
     }
@@ -140,13 +142,11 @@ class FileSaveHelperPlatform {
 
   static void _showSnackBar(BuildContext context, String text, Color bgColor) {
     if (!context.mounted) return;
-    try {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(text),
-        backgroundColor: bgColor,
-        duration: const Duration(seconds: 4),
-      ));
-    } catch (_) {}
+    AppNotifications.show(
+      context,
+      text,
+      duration: const Duration(seconds: 4),
+    );
   }
 
   static String getMimeType(String fileName) {

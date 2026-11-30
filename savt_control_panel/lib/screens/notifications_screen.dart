@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import '../theme/app_colors.dart';
 import '../services/notification_service.dart';
 import '../services/offline_service.dart';
+import '../utils/app_notifications.dart';
 import '../widgets/gradient_scaffold.dart';
 import '../widgets/skeletons.dart';
 import '../widgets/animated_card.dart';
@@ -183,24 +184,16 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       }
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Ошибка обновления: ${_getErrorDetail(e)}'),
-            backgroundColor: AppColors.error,
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 3),
-          ),
+        AppNotifications.show(
+          context,
+          'Ошибка обновления: ${_getErrorDetail(e)}',
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Ошибка обновления: ${e.toString()}'),
-            backgroundColor: Colors.red,
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 3),
-          ),
+        AppNotifications.show(
+          context,
+          'Ошибка обновления: ${e.toString()}',
         );
       }
     }
@@ -288,13 +281,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       OfflineService().updateUnreadNotificationCount(0);
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Все уведомления прочитаны'),
-            backgroundColor: Colors.green,
-            behavior: SnackBarBehavior.floating,
-            duration: Duration(seconds: 2),
-          ),
+        AppNotifications.show(
+          context,
+          'Все уведомления прочитаны',
+          duration: const Duration(seconds: 2),
         );
       }
     } on DioException catch (e) {
@@ -355,13 +345,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       });
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Все уведомления удалены'),
-            backgroundColor: Colors.green,
-            behavior: SnackBarBehavior.floating,
-            duration: Duration(seconds: 2),
-          ),
+        AppNotifications.show(
+          context,
+          'Все уведомления удалены',
+          duration: const Duration(seconds: 2),
         );
       }
       OfflineService().updateUnreadNotificationCount(0);
@@ -411,13 +398,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   void _showError(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: Colors.red,
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 4),
-      ),
+    AppNotifications.show(
+      context,
+      message,
+      duration: const Duration(seconds: 4),
     );
   }
 

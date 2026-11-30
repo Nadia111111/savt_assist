@@ -14,6 +14,7 @@ import '../widgets/responsive_layout.dart';
 import '../widgets/auth_image.dart';
 import '../models/chat_theme_presets.dart';
 import '../services/app_theme.dart';
+import '../utils/app_notifications.dart';
 import '../services/preferences_service.dart';
 import '../services/network_service.dart';
 import '../services/auth_service.dart';
@@ -353,38 +354,7 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
 
   void _showCustomSnackBar(String text, {bool isError = false}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            Icon(
-              isError ? Icons.error_outline : Icons.check_circle,
-              color: Colors.white,
-              size: 20,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                text,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 14,
-                ),
-              ),
-            ),
-          ],
-        ),
-        backgroundColor: isError ? Colors.red.shade700 : const Color(0xFF054582),
-        behavior: SnackBarBehavior.floating,
-        width: kIsWeb ? 420 : null,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-        ),
-        duration: const Duration(seconds: 3),
-      ),
-    );
+    AppNotifications.show(context, text);
   }
 
   Future<void> _resetToDefaults() async {

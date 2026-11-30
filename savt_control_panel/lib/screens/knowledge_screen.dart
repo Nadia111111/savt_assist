@@ -4,10 +4,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
-import 'package:open_file/open_file.dart';
 import '../services/file_save_helper.dart';
 import '../theme/app_spacing.dart';
 import '../widgets/gradient_scaffold.dart';
+import '../widgets/kb_attachment_tile.dart';
+import '../utils/app_notifications.dart';
 import '../widgets/skeletons.dart';
 import '../widgets/animated_card.dart';
 import '../main.dart'; // knowledgeService
@@ -73,7 +74,6 @@ class KnowledgeScreenState extends State<KnowledgeScreen>
   String _sortBy = 'created_at';
   String _sortOrder = 'desc';
   Timer? _searchDebounce;
-  final List<int> _downloadingAttachmentIds = [];
   final Set<String> _downloadedAttachmentNames = {};
 
   final ScrollController _scrollController = ScrollController();
@@ -82,6 +82,14 @@ class KnowledgeScreenState extends State<KnowledgeScreen>
   bool _faqError = false;
 
   bool _showingArticleDetail = false;
+
+  bool get _isGuestMode {
+    try {
+      return tokenStorage.isGuestMode;
+    } catch (_) {
+      return false;
+    }
+  }
 
   @override
   void initState() {
@@ -174,14 +182,7 @@ class KnowledgeScreenState extends State<KnowledgeScreen>
 
   void _showError(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: Colors.red,
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 3),
-      ),
-    );
+    AppNotifications.show(context, message);
   }
 
   Future<void> _loadCategories() async {
@@ -228,7 +229,9 @@ class KnowledgeScreenState extends State<KnowledgeScreen>
         size: pageSize,
       );
       final newItems = List<Map<String, dynamic>>.from(data['items']);
-      favoritesService.syncArticlesFavorited(newItems);
+      if (!_isGuestMode) {
+        favoritesService.syncArticlesFavorited(newItems);
+      }
       if (!mounted) return;
       setState(() {
         if (_articlesPage == 1) {
@@ -277,7 +280,9 @@ class KnowledgeScreenState extends State<KnowledgeScreen>
         size: pageSize,
       );
       final newItems = List<Map<String, dynamic>>.from(data['items']);
-      favoritesService.syncFaqsFavorited(newItems);
+      if (!_isGuestMode) {
+        favoritesService.syncFaqsFavorited(newItems);
+      }
       if (!mounted) return;
       setState(() {
         if (_faqPage == 1) {
@@ -322,7 +327,7 @@ class KnowledgeScreenState extends State<KnowledgeScreen>
     return GradientScaffold(
       isTab: widget.isTab,
       showBottomNavBar: true,
-      currentNavIndex: 1,
+      currentNavIndex: _isGuestMode ? 0 : 1,
       appBarTitle: 'База знаний',
       showBackButton: false,
       appBarAction: Row(
@@ -1003,15 +1008,53 @@ class KnowledgeScreenState extends State<KnowledgeScreen>
     );
   }
 
+  Widget _buildFavoriteButton({
+    required BuildContext feedbackContext,
+    required bool isFavorite,
+    required Future<void> Function() onToggle,
+    required VoidCallback onUpdated,
+    double iconSize = 22,
+    EdgeInsetsGeometry? padding,
+    BoxConstraints? constraints,
+  }) {
+    final theme = Theme.of(feedbackContext);
+    return IconButton(
+      visualDensity: VisualDensity.compact,
+      padding: padding,
+      constraints: constraints,
+      icon: Icon(
+        isFavorite ? Icons.star : Icons.star_border,
+        color: isFavorite ? Colors.amber : theme.colorScheme.onSurfaceVariant,
+        size: iconSize,
+      ),
+      onPressed: () async {
+        try {
+          await onToggle();
+          onUpdated();
+        } catch (e) {
+          if (feedbackContext.mounted) {
+            AppNotifications.show(
+              feedbackContext,
+              'Не удалось обновить избранное',
+              duration: const Duration(seconds: 2),
+            );
+          }
+        }
+      },
+    );
+  }
+
   Widget _buildArticleCard(Map<String, dynamic> article, int index) {
     final theme = Theme.of(context);
     final int articleId = (article['id'] is num)
         ? (article['id'] as num).toInt()
         : (int.tryParse(article['id']?.toString() ?? '') ?? 0);
-    final bool isFav = favoritesService.isArticleFavorite(
-      articleId,
-      fallback: article['is_favorited'] as bool?,
-    );
+    final bool isGuest = _isGuestMode;
+    final bool isFav = !isGuest &&
+        favoritesService.isArticleFavorite(
+          articleId,
+          fallback: article['is_favorited'] as bool?,
+        );
     final hasTags = article['tags'] != null && (article['tags'] as List).isNotEmpty;
     final hasAttachments = (article['attachment_count'] ?? 0) > 0;
 
@@ -1065,37 +1108,24 @@ class KnowledgeScreenState extends State<KnowledgeScreen>
                   ],
                 ),
               ),
-              const SizedBox(width: 4),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.all(8),
-                constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-                icon: Icon(
-                  isFav ? Icons.star : Icons.star_border,
-                  color: isFav
-                      ? Colors.amber
-                      : theme.colorScheme.onSurfaceVariant,
-                  size: 22,
-                ),
-                onPressed: () async {
-                  try {
-                    await favoritesService.toggleArticleFavorite(articleId);
-                    setState(() {
-                      article['is_favorited'] =
-                          favoritesService.isArticleFavorite(articleId);
-                    });
-                  } catch (e) {
+              if (!isGuest) ...[
+                const SizedBox(width: 4),
+                _buildFavoriteButton(
+                  feedbackContext: context,
+                  isFavorite: isFav,
+                  padding: const EdgeInsets.all(8),
+                  constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                  onToggle: () => favoritesService.toggleArticleFavorite(articleId),
+                  onUpdated: () {
                     if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Не удалось обновить избранное'),
-                          duration: Duration(seconds: 2),
-                        ),
-                      );
+                      setState(() {
+                        article['is_favorited'] =
+                            favoritesService.isArticleFavorite(articleId);
+                      });
                     }
-                  }
-                },
-              ),
+                  },
+                ),
+              ],
             ],
           ),
           if (hasTags || hasAttachments) ...[
@@ -1205,10 +1235,12 @@ class KnowledgeScreenState extends State<KnowledgeScreen>
       final int faqId = (faq['id'] is num)
           ? (faq['id'] as num).toInt()
           : (int.tryParse(faq['id']?.toString() ?? '') ?? 0);
-      final bool isFav = favoritesService.isFaqFavorite(
-        faqId,
-        fallback: faq['is_favorited'] as bool?,
-      );
+      final bool isGuest = _isGuestMode;
+      final bool isFav = !isGuest &&
+          favoritesService.isFaqFavorite(
+            faqId,
+            fallback: faq['is_favorited'] as bool?,
+          );
       final question = faq['question']?.toString() ?? '';
       final answer = faq['answer']?.toString() ?? '';
 
@@ -1260,34 +1292,23 @@ class KnowledgeScreenState extends State<KnowledgeScreen>
                     ],
                   ),
                 ),
-                const SizedBox(width: 4),
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.all(8),
-                  constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-                  icon: Icon(
-                    isFav ? Icons.star : Icons.star_border,
-                    color: isFav ? Colors.amber : theme.colorScheme.onSurfaceVariant,
-                    size: 22,
-                  ),
-                  onPressed: () async {
-                    try {
-                      await favoritesService.toggleFaqFavorite(faqId);
-                      setState(() {
-                        faq['is_favorited'] = favoritesService.isFaqFavorite(faqId);
-                      });
-                    } catch (e) {
+                if (!isGuest) ...[
+                  const SizedBox(width: 4),
+                  _buildFavoriteButton(
+                    feedbackContext: context,
+                    isFavorite: isFav,
+                    padding: const EdgeInsets.all(8),
+                    constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                    onToggle: () => favoritesService.toggleFaqFavorite(faqId),
+                    onUpdated: () {
                       if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Не удалось обновить избранное'),
-                            duration: Duration(seconds: 2),
-                          ),
-                        );
+                        setState(() {
+                          faq['is_favorited'] = favoritesService.isFaqFavorite(faqId);
+                        });
                       }
-                    }
-                  },
-                ),
+                    },
+                  ),
+                ],
               ],
             ),
           ],
@@ -1295,162 +1316,14 @@ class KnowledgeScreenState extends State<KnowledgeScreen>
       );
     }
 
-  Future<void> _openDownloadedAttachment(String fileName) async {
-    final localPath = await FileSaveHelper.getLocalFilePath(fileName);
-    if (localPath != null) {
-      final result = await OpenFile.open(localPath);
-      if (result.type != ResultType.done && mounted) {
-        _showError('Не удалось открыть файл: ${result.message}');
-      }
-    } else {
-      _showError('Файл не найден на устройстве');
-    }
-  }
-
-  Future<void> _downloadAttachment(int articleId, Map<String, dynamic> att) async {
-    final attId = att['id'];
-    final attTitle = att['title'] ?? 'Вложение';
-    final fileUrl = att['file_url'] ?? att['url'];
-    final fileName = FileSaveHelper.ensureExtension(attTitle, fileUrl);
-
-    // Если файл уже скачан, открываем его без повторного скачивания
-    if (await FileSaveHelper.isFileDownloaded(fileName)) {
-      if (mounted) {
-        setState(() {
-          _downloadedAttachmentNames.add(fileName);
-        });
-      }
-      await _openDownloadedAttachment(fileName);
-      return;
-    }
-
-    if (!mounted) return;
-    setState(() {
-      _downloadingAttachmentIds.add(attId);
-    });
-
-    final theme = Theme.of(context);
-    
-    double progress = 0.0;
-    bool isDownloading = true;
-    String? errorMsg;
-    StateSetter? dialogSetState;
-
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          dialogSetState = setDialogState;
-          return AlertDialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-            title: Text(attTitle, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (isDownloading) ...[
-                  const SizedBox(height: 8),
-                  LinearProgressIndicator(
-                    value: progress > 0 ? progress : null,
-                    backgroundColor: theme.colorScheme.surfaceContainerHighest,
-                    valueColor: AlwaysStoppedAnimation<Color>(theme.colorScheme.primary),
-                  ),
-                  const SizedBox(height: AppSpacing.base),
-                  Text(
-                    progress > 0 
-                      ? 'Загрузка: ${(progress * 100).toStringAsFixed(0)}%' 
-                      : 'Подготовка к загрузке...',
-                    style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
-                    textAlign: TextAlign.start,
-                  ),
-                ] else if (errorMsg != null) ...[
-                  const Icon(Icons.error_outline, color: Colors.red, size: 40),
-                  const SizedBox(height: AppSpacing.base),
-                  Text(errorMsg!, style: const TextStyle(color: Colors.red, fontSize: 13), textAlign: TextAlign.center),
-                ] else ...[
-                  const Icon(Icons.check_circle_outline, color: Colors.green, size: 40),
-                  const SizedBox(height: AppSpacing.base),
-                  const Text('Файл открывается...', textAlign: TextAlign.center),
-                ],
-              ],
-            ),
-            actions: [
-              if (!isDownloading)
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('ОК'),
-                )
-            ],
-          );
-        },
-      ),
-    );
-
-    try {
-      final bytes = await knowledgeService.downloadKbAttachmentBytes(
-        articleId,
-        attId,
-        onProgress: (sent, total) {
-          if (total > 0) {
-            dialogSetState?.call(() {
-              progress = sent / total;
-            });
-          }
-        },
-      );
-
-      final savePath = await FileSaveHelper.saveFile(
-        context: context,
-        bytes: bytes,
-        fileName: fileName,
-      );
-
-      dialogSetState?.call(() {
-        isDownloading = false;
-      });
-      if (!mounted) return;
-      Navigator.pop(context); // Close loading dialog
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Файл сохранен: $savePath'),
-          backgroundColor: Colors.green,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-
-      if (mounted) {
-        setState(() {
-          _downloadingAttachmentIds.remove(attId);
-          _downloadedAttachmentNames.add(fileName);
-        });
-      }
-
-      // On web, browser handles download automatically, no need to open
-      if (!kIsWeb) {
-        await OpenFile.open(savePath);
-      }
-    } catch (e) {
-      dialogSetState?.call(() {
-        isDownloading = false;
-        errorMsg = e.toString();
-      });
-    } finally {
-      if (mounted) {
-        setState(() {
-          _downloadingAttachmentIds.remove(attId);
-        });
-      }
-    }
-  }
-
 void _showArticleDetail(int articleId) async {
     if (_showingArticleDetail) return;
     _showingArticleDetail = true;
     final theme = Theme.of(context);
     try {
        final article = await knowledgeService.getKbArticleDetail(articleId);
-       if (article['is_favorited'] is bool) {
+       final bool isGuest = _isGuestMode;
+       if (!isGuest && article['is_favorited'] is bool) {
          favoritesService.syncSingleArticle(articleId, article['is_favorited'] as bool);
        }
        // Check for downloaded attachments
@@ -1481,7 +1354,7 @@ void _showArticleDetail(int articleId) async {
           builder: (context, setModalState) {
             double dragDistance = 0;
             return Container(
-              height: MediaQuery.of(context).size.height * 0.85,
+              height: MediaQuery.of(context).size.height * 0.75,
               decoration: BoxDecoration(
                 color: theme.colorScheme.surface,
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
@@ -1530,41 +1403,22 @@ void _showArticleDetail(int articleId) async {
                                   textAlign: TextAlign.start,
                                 ),
                               ),
-                              IconButton(
-                                visualDensity: VisualDensity.compact,
-                                icon: Icon(
-                                  favoritesService.isArticleFavorite(
+                              if (!isGuest)
+                                _buildFavoriteButton(
+                                  feedbackContext: context,
+                                  iconSize: 24,
+                                  isFavorite: favoritesService.isArticleFavorite(
                                     articleId,
                                     fallback: article['is_favorited'] as bool?,
-                                  )
-                                      ? Icons.star
-                                      : Icons.star_border,
-                                  color: favoritesService.isArticleFavorite(
-                                    articleId,
-                                    fallback: article['is_favorited'] as bool?,
-                                  )
-                                      ? Colors.amber
-                                      : theme.colorScheme.onSurfaceVariant,
-                                  size: 24,
-                                ),
-                                onPressed: () async {
-                                  try {
-                                    await favoritesService.toggleArticleFavorite(articleId);
-                                    article['is_favorited'] = favoritesService.isArticleFavorite(articleId);
-                                    setModalState(() {});
+                                  ),
+                                  onToggle: () => favoritesService.toggleArticleFavorite(articleId),
+                                  onUpdated: () {
+                                    article['is_favorited'] =
+                                        favoritesService.isArticleFavorite(articleId);
+                                    if (context.mounted) setModalState(() {});
                                     if (mounted) setState(() {});
-                                  } catch (e) {
-                                    if (context.mounted) {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(
-                                          content: Text('Не удалось обновить избранное'),
-                                          duration: Duration(seconds: 2),
-                                        ),
-                                      );
-                                    }
-                                  }
-                                },
-                              ),
+                                  },
+                                ),
                               IconButton(
                                 visualDensity: VisualDensity.compact,
                                 icon: const Icon(Icons.close),
@@ -1596,37 +1450,22 @@ void _showArticleDetail(int articleId) async {
                             const SizedBox(height: AppSpacing.xl),
                             Text('Вложения:', style: theme.textTheme.titleSmall),
                             ...article['attachments'].map<Widget>((att) {
-                              final attId = att['id'];
-                              final fileUrl = att['file_url'] ?? att['url'];
-                              final fileName = FileSaveHelper.ensureExtension(att['title'] ?? 'Вложение', fileUrl);
-                              final isDownloaded = _downloadedAttachmentNames.contains(fileName);
-                              final isDownloading = _downloadingAttachmentIds.contains(attId);
-                              return Material(
-                                color: theme.colorScheme.surface,
-                                child: ListTile(
-                                  title: Text(att['title']),
-                                  trailing: isDownloading
-                                      ? const SizedBox(
-                                          width: 24,
-                                          height: 24,
-                                          child: CircularProgressIndicator(strokeWidth: 2),
-                                        )
-                                      : isDownloaded && !kIsWeb
-                                          ? OutlinedButton.icon(
-                                              icon: const Icon(Icons.visibility, size: 16),
-                                              label: const Text('Просмотр'),
-                                              style: OutlinedButton.styleFrom(
-                                                foregroundColor: theme.colorScheme.primary,
-                                                side: BorderSide(color: theme.colorScheme.primary),
-                                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                              ),
-                                              onPressed: () => _openDownloadedAttachment(fileName),
-                                            )
-                                          : ElevatedButton(
-                                              onPressed: () => _downloadAttachment(articleId, att),
-                                              child: const Text('Скачать'),
-                                            ),
-                                ),
+                              return KbAttachmentTile(
+                                articleId: articleId,
+                                attachment: Map<String, dynamic>.from(att as Map),
+                                downloadedFileNames: _downloadedAttachmentNames,
+                                onFileDownloaded: (fileName) {
+                                  if (context.mounted) {
+                                    setModalState(() {
+                                      _downloadedAttachmentNames.add(fileName);
+                                    });
+                                  }
+                                  if (mounted) {
+                                    setState(() {
+                                      _downloadedAttachmentNames.add(fileName);
+                                    });
+                                  }
+                                },
                               );
                             }),
                           ],
@@ -1643,8 +1482,7 @@ void _showArticleDetail(int articleId) async {
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('Ошибка загрузки: $e'), backgroundColor: Colors.red));
+        AppNotifications.show(context, 'Ошибка загрузки: $e');
       }
     } finally {
       _showingArticleDetail = false;
@@ -1653,6 +1491,7 @@ void _showArticleDetail(int articleId) async {
 
   void _showFaqDetail(Map<String, dynamic> faq) async {
     final theme = Theme.of(context);
+    final bool isGuest = _isGuestMode;
     final int faqId = (faq['id'] is num)
         ? (faq['id'] as num).toInt()
         : (int.tryParse(faq['id']?.toString() ?? '') ?? 0);
@@ -1719,41 +1558,21 @@ void _showArticleDetail(int articleId) async {
                                 ),
                               ),
                             ),
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              icon: Icon(
-                                favoritesService.isFaqFavorite(
+                            if (!isGuest)
+                              _buildFavoriteButton(
+                                feedbackContext: context,
+                                iconSize: 24,
+                                isFavorite: favoritesService.isFaqFavorite(
                                   faqId,
                                   fallback: faq['is_favorited'] as bool?,
-                                )
-                                    ? Icons.star
-                                    : Icons.star_border,
-                                color: favoritesService.isFaqFavorite(
-                                  faqId,
-                                  fallback: faq['is_favorited'] as bool?,
-                                )
-                                    ? Colors.amber
-                                    : theme.colorScheme.onSurfaceVariant,
-                                size: 24,
-                              ),
-                              onPressed: () async {
-                                try {
-                                  await favoritesService.toggleFaqFavorite(faqId);
+                                ),
+                                onToggle: () => favoritesService.toggleFaqFavorite(faqId),
+                                onUpdated: () {
                                   faq['is_favorited'] = favoritesService.isFaqFavorite(faqId);
-                                  setModalState(() {});
+                                  if (context.mounted) setModalState(() {});
                                   if (mounted) setState(() {});
-                                } catch (e) {
-                                  if (context.mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text('Не удалось обновить избранное'),
-                                        duration: Duration(seconds: 2),
-                                      ),
-                                    );
-                                  }
-                                }
-                              },
-                            ),
+                                },
+                              ),
                             IconButton(
                               visualDensity: VisualDensity.compact,
                               icon: const Icon(Icons.close),

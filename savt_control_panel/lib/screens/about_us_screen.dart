@@ -185,7 +185,7 @@ class AboutUsScreenState extends State<AboutUsScreen> {
                     Expanded(
                       child: OutlinedButton(
                         onPressed: () {
-                          Navigator.pushReplacementNamed(context, '/auth');
+                          Navigator.pushReplacementNamed(context, '/register');
                         },
                         style: OutlinedButton.styleFrom(
                           foregroundColor: theme.colorScheme.primary,

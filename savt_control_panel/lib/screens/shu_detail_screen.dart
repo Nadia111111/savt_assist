@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
+import '../utils/app_notifications.dart';
 import 'package:open_file/open_file.dart';
 import '../models/telemetry.dart';
 import '../services/file_save_helper.dart';
@@ -304,21 +305,11 @@ class _ShuDetailScreenState extends State<ShuDetailScreen>
 
 
   void _showError(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-          content: Text(message),
-          backgroundColor: Colors.red,
-          behavior: SnackBarBehavior.floating),
-    );
+    AppNotifications.show(context, message);
   }
 
   void _showSuccess(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-          content: Text(message),
-          backgroundColor: Colors.green,
-          behavior: SnackBarBehavior.floating),
-    );
+    AppNotifications.show(context, message);
   }
 
   Future<void> _togglePinCabinet() async {
@@ -339,12 +330,9 @@ class _ShuDetailScreenState extends State<ShuDetailScreen>
         await cabinetService.unpinCabinet(cabId);
       }
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(newPinned ? 'Шкаф закреплен' : 'Шкаф откреплен'),
-            backgroundColor: Colors.green,
-            behavior: SnackBarBehavior.floating,
-          ),
+        AppNotifications.show(
+          context,
+          newPinned ? 'Шкаф закреплен' : 'Шкаф откреплен',
         );
       }
     } catch (e) {
@@ -408,13 +396,7 @@ class _ShuDetailScreenState extends State<ShuDetailScreen>
       await cabinetService.deleteCabinet(cabId);
       if (mounted) {
         MainNavigationContainer.globalKey.currentState?.refreshChatsList();
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Шкаф убран'),
-            backgroundColor: Colors.green,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        AppNotifications.show(context, 'Шкаф убран');
         Navigator.pop(context, true);
       }
     } catch (e) {
@@ -450,11 +432,9 @@ class _ShuDetailScreenState extends State<ShuDetailScreen>
   void _onTelemetryAccessRevoked(int cabinetId) {
     if (mounted && int.tryParse(widget.shuId) == cabinetId) {
       setState(() => _hasTelemetryAccess = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Права доступа к телеметрии шкафа были отозваны'),
-          backgroundColor: Colors.orange,
-        ),
+      AppNotifications.show(
+        context,
+        'Права доступа к телеметрии шкафа были отозваны',
       );
     }
   }

@@ -462,6 +462,7 @@ class AppRouteObserver extends NavigatorObserver {
     '/',
     '/onboarding',
     '/auth',
+    '/register',
     '/forgot-password',
     '/register-request',
     '/password-reset-request',
@@ -473,13 +474,30 @@ class AppRouteObserver extends NavigatorObserver {
     return clean == '/' ||
         clean.startsWith('/onboarding') ||
         clean.startsWith('/auth') ||
+        clean.startsWith('/register') ||
         clean.startsWith('/forgot-password') ||
-        clean.startsWith('/register-request') ||
         clean.startsWith('/password-reset-request') ||
         _excludedRoutes.contains(clean);
   }
 
-  void _handleRoute(Route<dynamic>? route) {
+  static bool get _isGuestModeSafe {
+    try {
+      return tokenStorage.isGuestMode;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static const Set<String> _containerRoutes = {
+    '/home',
+    '/shu-list',
+    '/knowledge',
+    '/about-us',
+    '/chats',
+    '/profile',
+  };
+
+  void _handleRoute(Route<dynamic>? route, {bool isPop = false}) {
     if (route == null) return;
     final name = route.settings.name;
     if (isExcludedRoute(name)) {
@@ -495,6 +513,14 @@ class AppRouteObserver extends NavigatorObserver {
         AppNavState.instance.setScannerActive(true);
       } else {
         AppNavState.instance.setScannerActive(false);
+        final isGuest = _isGuestModeSafe;
+        if (isPop && _containerRoutes.contains(name)) {
+          final containerState = MainNavigationContainer.globalKey.currentState;
+          if (containerState != null && containerState.mounted) {
+            AppNavState.instance.setTab(containerState.currentIndex);
+            return;
+          }
+        }
         if (name == '/home' || name == '/shu-list') {
           final containerState = MainNavigationContainer.globalKey.currentState;
           if (containerState != null && containerState.mounted) {
@@ -507,8 +533,10 @@ class AppRouteObserver extends NavigatorObserver {
             name.startsWith('/chat-settings') ||
             name == '/search-messages' ||
             name == '/operator-panel') {
-          AppNavState.instance.setTab(2);
-        } else if (name == '/knowledge' || name == '/about-us') {
+          AppNavState.instance.setTab(isGuest ? 0 : 2);
+        } else if (name == '/knowledge') {
+          AppNavState.instance.setTab(isGuest ? 0 : 1);
+        } else if (name == '/about-us') {
           AppNavState.instance.setTab(1);
         } else if (name == '/profile' ||
             name == '/edit-profile' ||
@@ -516,7 +544,7 @@ class AppRouteObserver extends NavigatorObserver {
             name == '/change-phone' ||
             name == '/notifications' ||
             name == '/favorites') {
-          AppNavState.instance.setTab(3);
+          AppNavState.instance.setTab(isGuest ? 0 : 3);
         } else if (name.startsWith('/shu-detail/') ||
             name == '/requests-hub' ||
             name == '/my-requests' ||
@@ -541,7 +569,7 @@ class AppRouteObserver extends NavigatorObserver {
   @override
   void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
     super.didPop(route, previousRoute);
-    _handleRoute(previousRoute);
+    _handleRoute(previousRoute, isPop: true);
   }
 
   @override
@@ -564,7 +592,7 @@ class PersistentBottomNavBar extends StatelessWidget {
         if (!state.isVisible) {
           return const SizedBox.shrink();
         }
-        final isGuest = tokenStorage.isGuestMode;
+        final isGuest = AppRouteObserver._isGuestModeSafe;
         final effectiveIndex =
             state.isScannerActive ? -1 : state.currentIndex;
 
@@ -667,7 +695,7 @@ class AppBottomNavBar extends StatelessWidget {
       });
     } else {
       FullscreenImageViewer.dismissImmediately();
-      final isGuest = tokenStorage.isGuestMode;
+      final isGuest = AppRouteObserver._isGuestModeSafe;
       String targetRoute = '/home';
       if (isGuest) {
         targetRoute = index == 1 ? '/about-us' : '/knowledge';

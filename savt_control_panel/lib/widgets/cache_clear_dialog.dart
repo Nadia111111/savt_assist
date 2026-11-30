@@ -1,6 +1,7 @@
 // lib/widgets/cache_clear_dialog.dart
 import 'package:flutter/material.dart';
 import '../services/cache_service.dart';
+import '../utils/app_notifications.dart';
 
 /// Диалог/шторка комплексной очистки кэша с возможностью выбора категорий
 class CacheClearDialog extends StatefulWidget {
@@ -141,12 +142,7 @@ class _CacheClearDialogState extends State<CacheClearDialog> {
     } catch (e) {
       if (mounted) {
         setState(() => _isClearing = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Ошибка при очистке кэша: $e'),
-            backgroundColor: Colors.red,
-          ),
-        );
+        AppNotifications.show(context, 'Ошибка при очистке кэша: $e');
       }
     }
   }

@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_colors.dart';
+import '../utils/app_notifications.dart';
 import '../widgets/gradient_scaffold.dart';
 import '../widgets/skeletons.dart';
 import '../main.dart';
@@ -169,12 +170,7 @@ class _SearchMessagesScreenState extends State<SearchMessagesScreen> {
     } catch (e) {
       setState(() => _isLoading = false);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Ошибка поиска: $e'),
-            backgroundColor: Colors.red,
-          ),
-        );
+        AppNotifications.show(context, 'Ошибка поиска: $e');
       }
     }
   }

@@ -6,6 +6,7 @@ import '../widgets/gradient_scaffold.dart';
 import '../widgets/skeletons.dart';
 import '../widgets/offline_aware_button.dart';
 import '../utils/phone_helper.dart';
+import '../utils/app_notifications.dart';
 import '../main.dart'; // authService
 
 class ChangePhoneScreen extends StatefulWidget {
@@ -85,12 +86,9 @@ class _ChangePhoneScreenState extends State<ChangePhoneScreen> {
         comment.isNotEmpty ? comment : null,
       );
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Заявка на смену номера успешно отправлена'),
-            backgroundColor: Colors.green,
-            behavior: SnackBarBehavior.floating,
-          ),
+        AppNotifications.show(
+          context,
+          'Заявка на смену номера успешно отправлена',
         );
         _phoneController.clear();
         _commentController.clear();
@@ -142,13 +140,7 @@ class _ChangePhoneScreenState extends State<ChangePhoneScreen> {
     try {
       await authService.cancelChangePhoneRequest();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Заявка успешно отозвана'),
-            backgroundColor: Colors.green,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        AppNotifications.show(context, 'Заявка успешно отозвана');
         await _loadData();
       }
     } catch (e) {
@@ -163,13 +155,7 @@ class _ChangePhoneScreenState extends State<ChangePhoneScreen> {
   }
 
   void _showError(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: Colors.red,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    AppNotifications.show(context, message);
   }
 
   @override

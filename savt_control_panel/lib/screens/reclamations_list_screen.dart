@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../theme/app_colors.dart';
+import '../utils/app_notifications.dart';
 import '../widgets/gradient_scaffold.dart';
 import '../models/reclamations.dart';
 import '../widgets/skeletons.dart';
@@ -94,12 +95,7 @@ class _ReclamationsListScreenState extends State<ReclamationsListScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Ошибка обновления: $e'),
-            backgroundColor: AppColors.error,
-          ),
-        );
+        AppNotifications.show(context, 'Ошибка обновления: $e');
       }
     }
   }
@@ -125,12 +121,7 @@ class _ReclamationsListScreenState extends State<ReclamationsListScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Ошибка загрузки: $e'),
-            backgroundColor: AppColors.error,
-          ),
-        );
+        AppNotifications.show(context, 'Ошибка загрузки: $e');
       }
     }
   }

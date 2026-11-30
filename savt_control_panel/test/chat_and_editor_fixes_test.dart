@@ -1,0 +1,788 @@
+import 'dart:io';
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:control_panel/main.dart';
+import 'package:control_panel/screens/chat_screen.dart';
+import 'package:control_panel/screens/chats_screen.dart';
+import 'package:control_panel/screens/favorites_screen.dart';
+import 'package:control_panel/screens/image_editor_screen.dart';
+import 'package:control_panel/screens/knowledge_screen.dart';
+import 'package:control_panel/services/api_client.dart';
+import 'package:control_panel/services/auth_service.dart';
+import 'package:control_panel/services/cabinet_service.dart';
+import 'package:control_panel/services/chat_service.dart';
+import 'package:control_panel/services/favorites_service.dart';
+import 'package:control_panel/services/knowledge_service.dart';
+import 'package:control_panel/services/preferences_service.dart';
+import 'package:control_panel/services/reclamations_service.dart';
+import 'package:control_panel/services/service_request_service.dart';
+import 'package:control_panel/services/token_storage.dart';
+import 'package:control_panel/services/upload_service.dart';
+import 'package:control_panel/services/user_events_service.dart';
+import 'package:control_panel/widgets/voice_message_player.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  final valid1x1Png = Uint8List.fromList([
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+    0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+    0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+    0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+    0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+    0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+    0x42, 0x60, 0x82,
+  ]);
+
+  int messageFetchCountForChat101 = 0;
+
+  String? activeRecordingPath;
+  int sendVoicePostCount = 0;
+  late File tempSampleVoiceFile;
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    await PreferencesService.init();
+    messageFetchCountForChat101 = 0;
+    activeRecordingPath = null;
+    sendVoicePostCount = 0;
+    tempSampleVoiceFile = File('${Directory.systemTemp.path}/test_sample_voice_101.m4a')
+      ..writeAsBytesSync(const [1, 2, 3, 4, 5, 6]);
+
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+      (call) async {
+        if (call.method == 'read') {
+          final key = call.arguments?['key']?.toString();
+          if (key == 'access_token' || key == 'refresh_token') {
+            return 'test-token';
+          }
+        }
+        return null;
+      },
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('xyz.luan/audioplayers.global'),
+      (call) async => null,
+    );
+    messenger.setMockStreamHandler(
+      const EventChannel('xyz.luan/audioplayers.global/events'),
+      MockStreamHandler.inline(onListen: (_, __) {}),
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('xyz.luan/audioplayers'),
+      (call) async {
+        final playerId = (call.arguments is Map) ? call.arguments['playerId']?.toString() : null;
+        if (call.method == 'create' && playerId != null) {
+          messenger.setMockStreamHandler(
+            EventChannel('xyz.luan/audioplayers/events/$playerId'),
+            MockStreamHandler.inline(onListen: (_, __) {}),
+          );
+        }
+        return 1;
+      },
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('com.llfbandit.record/messages'),
+      (call) async {
+        if (call.method == 'create' && call.arguments is Map) {
+          final recorderId = call.arguments['recorderId']?.toString();
+          if (recorderId != null) {
+            messenger.setMockStreamHandler(
+              EventChannel('com.llfbandit.record/events/$recorderId'),
+              MockStreamHandler.inline(onListen: (_, __) {}),
+            );
+          }
+          return null;
+        }
+        if (call.method == 'hasPermission') return true;
+        if (call.method == 'start') {
+          activeRecordingPath = call.arguments?['path']?.toString();
+          if (activeRecordingPath != null) {
+            File(activeRecordingPath!).writeAsBytesSync(const [1, 2, 3, 4, 5, 6]);
+          }
+          return null;
+        }
+        if (call.method == 'stop') {
+          final path = activeRecordingPath;
+          activeRecordingPath = null;
+          return path;
+        }
+        if (call.method == 'isRecording') return activeRecordingPath != null;
+        if (call.method == 'isPaused') return false;
+        return null;
+      },
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (call) async => Directory.systemTemp.path,
+    );
+
+    tokenStorage = TokenStorage();
+    apiClient = ApiClient(tokenStorage);
+
+    apiClient.dio.interceptors.insert(
+      0,
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          final path = options.uri.path;
+          final entityType = options.uri.queryParameters['entity_type'];
+          if (path == '/auth/me') {
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {'id': 77, 'username': 'tester', 'full_name': 'Тест Тестов'},
+              ),
+            );
+          }
+          if (path == '/kb/categories' || path == '/faq/categories') {
+            return handler.resolve(
+              Response(requestOptions: options, statusCode: 200, data: []),
+            );
+          }
+          if (path == '/kb/articles') {
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'items': [
+                    {
+                      'id': 1,
+                      'title': 'Тестовая статья',
+                      'description': 'Описание статьи',
+                      'is_favorited': true,
+                      'tags': [],
+                      'attachment_count': 0,
+                    },
+                  ],
+                },
+              ),
+            );
+          }
+          if (path == '/kb/articles/1') {
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'id': 1,
+                  'title': 'Тестовая статья',
+                  'description': 'Подробное содержание статьи',
+                  'is_favorited': true,
+                  'attachments': [],
+                },
+              ),
+            );
+          }
+          if (path == '/faq/entries') {
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'items': [
+                    {
+                      'id': 10,
+                      'question': 'Частый вопрос?',
+                      'answer': 'Ответ на частый вопрос',
+                      'is_favorited': true,
+                    },
+                  ],
+                },
+              ),
+            );
+          }
+          if (path == '/faq/entries/10') {
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'id': 10,
+                  'question': 'Частый вопрос?',
+                  'answer': 'Ответ на частый вопрос',
+                  'is_favorited': true,
+                },
+              ),
+            );
+          }
+          if (path == '/favorites' && entityType == 'kb_article') {
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'items': [
+                    {
+                      'entity_id': 1,
+                      'title': 'Тестовая статья',
+                      'description': 'Описание статьи',
+                    },
+                  ],
+                },
+              ),
+            );
+          }
+          if (path == '/favorites' && entityType == 'faq_entry') {
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'items': [
+                    {
+                      'entity_id': 10,
+                      'question': 'Частый вопрос?',
+                      'answer': 'Ответ на частый вопрос',
+                    },
+                  ],
+                },
+              ),
+            );
+          }
+          if (path == '/chats') {
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: [
+                  {
+                    'id': 101,
+                    'chat_type': 'support',
+                    'cabinet_name': 'Голосовой чат',
+                    'last_message_text': null,
+                    'last_message_at': '2026-11-30T10:00:00Z',
+                    'unread_count': 0,
+                  },
+                  {
+                    'id': 102,
+                    'chat_type': 'cabinet',
+                    'cabinet_name': 'Чат с геопозицией',
+                    'last_message_text': '',
+                    'last_message_at': '2026-11-30T10:01:00Z',
+                    'unread_count': 0,
+                  },
+                  {
+                    'id': 103,
+                    'chat_type': 'cabinet',
+                    'cabinet_name': 'Чат с файлом',
+                    'last_message_text': null,
+                    'last_message_at': '2026-11-30T10:02:00Z',
+                    'unread_count': 0,
+                  },
+                  {
+                    'id': 104,
+                    'chat_type': 'cabinet',
+                    'cabinet_name': 'Чат с фото',
+                    'last_message_text': null,
+                    'last_message_at': '2026-11-30T10:03:00Z',
+                    'unread_count': 0,
+                  },
+                ],
+              ),
+            );
+          }
+          if (path == '/chats/101/messages') {
+            if (options.method.toUpperCase() == 'POST') {
+              sendVoicePostCount++;
+              return handler.resolve(
+                Response(
+                  requestOptions: options,
+                  statusCode: 201,
+                  data: {
+                    'id': 1002 + sendVoicePostCount,
+                    'chat_id': 101,
+                    'sender_id': 77,
+                    'text': '',
+                    'created_at': '2026-11-30T10:05:00Z',
+                    'attachments': options.data is Map ? options.data['attachments'] ?? [] : [],
+                  },
+                ),
+              );
+            }
+            messageFetchCountForChat101++;
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: [
+                  {
+                    'id': 1001,
+                    'chat_id': 101,
+                    'sender_id': 77,
+                    'text': '',
+                    'voice_url': 'http://127.0.0.1:1/voice_3s.m4a',
+                    'created_at': '2026-11-30T10:00:00Z',
+                    'attachments': [
+                      {
+                        'id': 1,
+                        'file_url': 'http://127.0.0.1:1/voice_3s.m4a',
+                        'local_path': tempSampleVoiceFile.path,
+                        'file_name': 'voice_3s.m4a',
+                        'mime_type': 'audio/m4a',
+                        'duration_seconds': 3,
+                      },
+                    ],
+                  },
+                ],
+              ),
+            );
+          }
+          if (path == '/chats/102/messages') {
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: [
+                  {
+                    'id': 1002,
+                    'chat_id': 102,
+                    'sender_id': 77,
+                    'text': '',
+                    'created_at': '2026-11-30T10:01:00Z',
+                    'attachments': [
+                      {
+                        'id': 2,
+                        'latitude': 55.7558,
+                        'longitude': 37.6173,
+                      },
+                    ],
+                  },
+                ],
+              ),
+            );
+          }
+          if (path == '/chats/103/messages') {
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: [
+                  {
+                    'id': 1003,
+                    'chat_id': 103,
+                    'sender_id': 77,
+                    'text': '',
+                    'created_at': '2026-11-30T10:02:00Z',
+                    'attachments': [
+                      {
+                        'id': 3,
+                        'file_url': 'https://example.com/manual.pdf',
+                        'file_name': 'manual.pdf',
+                        'mime_type': 'application/pdf',
+                      },
+                    ],
+                  },
+                ],
+              ),
+            );
+          }
+          if (path == '/chats/104/messages') {
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: [
+                  {
+                    'id': 1004,
+                    'chat_id': 104,
+                    'sender_id': 77,
+                    'text': '',
+                    'created_at': '2026-11-30T10:03:00Z',
+                    'attachments': [
+                      {
+                        'id': 4,
+                        'file_url': 'https://example.com/photo.jpg',
+                        'file_name': 'photo.jpg',
+                        'mime_type': 'image/jpeg',
+                      },
+                    ],
+                  },
+                ],
+              ),
+            );
+          }
+          if (path == '/chats/105') {
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {'id': 105, 'chat_type': 'support', 'cabinet_name': 'Тест голоса'},
+              ),
+            );
+          }
+          if (path == '/chats/105/pinned' || path == '/chats/105/reactions/my') {
+            return handler.resolve(
+              Response(requestOptions: options, statusCode: 200, data: []),
+            );
+          }
+          if (path == '/chats/105/settings' || path == '/chats/settings/global') {
+            return handler.resolve(
+              Response(requestOptions: options, statusCode: 200, data: {}),
+            );
+          }
+          if (path == '/chats/105/messages') {
+            if (options.method.toUpperCase() == 'POST') {
+              sendVoicePostCount++;
+              return handler.resolve(
+                Response(
+                  requestOptions: options,
+                  statusCode: 201,
+                  data: {
+                    'id': 2001 + sendVoicePostCount,
+                    'chat_id': 105,
+                    'sender_id': 77,
+                    'text': '',
+                    'voice_url': 'http://127.0.0.1:1/voice_new.m4a',
+                    'created_at': '2026-11-30T10:05:00Z',
+                    'attachments': options.data is Map ? options.data['attachments'] ?? [] : [],
+                  },
+                ),
+              );
+            }
+            return handler.resolve(
+              Response(requestOptions: options, statusCode: 200, data: []),
+            );
+          }
+          if (options.responseType == ResponseType.stream) {
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: ResponseBody.fromBytes(const [1, 2, 3, 4], 200),
+              ),
+            );
+          }
+          if (path.contains('/upload')) {
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'file_url': 'http://127.0.0.1:1/voice_new.m4a',
+                  'url': 'http://127.0.0.1:1/voice_new.m4a',
+                },
+              ),
+            );
+          }
+          return handler.resolve(
+            Response(requestOptions: options, statusCode: 200, data: {}),
+          );
+        },
+      ),
+    );
+
+    authService = AuthService(apiClient, tokenStorage);
+    cabinetService = CabinetService(apiClient);
+    chatService = ChatService(apiClient);
+    uploadService = UploadService(apiClient);
+    knowledgeService = KnowledgeService(apiClient);
+    favoritesService = FavoritesService(apiClient);
+    serviceRequestService = ServiceRequestService(apiClient);
+    reclamationsService = ReclamationsService(apiClient);
+    userEventsService = UserEventsService(apiClient, tokenStorage);
+  });
+
+  tearDown(() async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+      null,
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('xyz.luan/audioplayers.global'),
+      null,
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('xyz.luan/audioplayers'),
+      null,
+    );
+    messenger.setMockStreamHandler(
+      const EventChannel('xyz.luan/audioplayers.global/events'),
+      null,
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('com.llfbandit.record/messages'),
+      null,
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      null,
+    );
+    if (tempSampleVoiceFile.existsSync()) {
+      tempSampleVoiceFile.deleteSync();
+    }
+    await tokenStorage.clearTokens();
+  });
+
+  testWidgets('KnowledgeScreen opens article and FAQ bottom sheets at equal 0.75 height',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: KnowledgeScreen()));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.text('Тестовая статья'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    final articleContainer = find
+        .ancestor(
+          of: find.text('Подробное содержание статьи'),
+          matching: find.byType(Container),
+        )
+        .evaluate()
+        .where((el) => tester.getSize(find.byWidget(el.widget)).height == 600.0)
+        .toList();
+    expect(articleContainer, isNotEmpty);
+
+    // Close article sheet
+    Navigator.of(tester.element(find.text('Подробное содержание статьи'))).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    // Switch to FAQ tab
+    await tester.tap(find.text('Частые вопросы'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    await tester.tap(find.text('Частый вопрос?'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    final faqContainer = find
+        .ancestor(
+          of: find.text('Ответ на частый вопрос'),
+          matching: find.byType(Container),
+        )
+        .evaluate()
+        .where((el) => tester.getSize(find.byWidget(el.widget)).height == 600.0)
+        .toList();
+    expect(faqContainer, isNotEmpty);
+  });
+
+  testWidgets('FavoritesScreen opens article and FAQ bottom sheets at equal 0.75 height',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: FavoritesScreen()));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.text('Тестовая статья').first);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    final articleSheets = find
+        .ancestor(
+          of: find.text('Подробное содержание статьи').last,
+          matching: find.byType(Container),
+        )
+        .evaluate()
+        .where((el) => tester.getSize(find.byWidget(el.widget)).height == 600.0)
+        .toList();
+    expect(articleSheets, isNotEmpty);
+
+    Navigator.of(tester.element(find.text('Подробное содержание статьи').last)).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    await tester.tap(find.text('Вопросы').first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    await tester.tap(find.text('Частый вопрос?').first);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    final faqSheets = find
+        .ancestor(
+          of: find.text('Ответ на частый вопрос').last,
+          matching: find.byType(Container),
+        )
+        .evaluate()
+        .where((el) => tester.getSize(find.byWidget(el.widget)).height == 600.0)
+        .toList();
+    expect(faqSheets, isNotEmpty);
+  });
+
+  testWidgets('ImageEditorScreen color palette clears bottom system navigation padding',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(
+          size: Size(400, 800),
+          padding: EdgeInsets.only(bottom: 48),
+        ),
+        child: MaterialApp(
+          home: ImageEditorScreen(imageBytes: valid1x1Png),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    final paletteRect = tester.getRect(find.byType(ListView));
+    expect(paletteRect.bottom, lessThanOrEqualTo(800.0 - 48.0));
+  });
+
+  test('ChatService classifies voice, location, file, video, image and enriches getChats',
+      () async {
+    expect(
+      ChatService.formatLastMessagePreview({
+        'last_message_text': null,
+        'last_message_at': '2026-11-30T10:00:00Z',
+        'last_message_type': 'voice',
+      }),
+      '🎤 Голосовое сообщение',
+    );
+    expect(
+      ChatService.formatLastMessagePreview({
+        'last_message_text': '',
+        'last_message_at': '2026-11-30T10:00:00Z',
+        'last_message_type': 'location',
+      }),
+      '📍 Геолокация',
+    );
+    expect(
+      ChatService.formatLastMessagePreview({
+        'last_message_text': '',
+        'last_message_at': '2026-11-30T10:00:00Z',
+        'last_message_type': 'file',
+      }),
+      '📎 Файл',
+    );
+    expect(
+      ChatService.formatLastMessagePreview({
+        'last_message_text': '',
+        'last_message_at': '2026-11-30T10:00:00Z',
+        'last_message_type': 'video',
+      }),
+      '🎥 Видеозапись',
+    );
+    expect(
+      ChatService.formatLastMessagePreview({
+        'last_message_text': '',
+        'last_message_at': '2026-11-30T10:00:00Z',
+        'last_message_type': 'image',
+      }),
+      '📷 Фотография',
+    );
+    expect(
+      ChatService.formatLastMessagePreview({
+        'last_message_text': '',
+        'last_message_at': '2026-11-30T10:00:00Z',
+      }),
+      '📎 Вложение',
+    );
+
+    final chats = await chatService.getChats();
+    expect(chats.length, 4);
+    expect(chats[0]['last_message_type'], 'voice');
+    expect(chats[1]['last_message_type'], 'location');
+    expect(chats[2]['last_message_type'], 'file');
+    expect(chats[3]['last_message_type'], 'image');
+    expect(messageFetchCountForChat101, 1);
+
+    // Second call with unchanged last_message_at reuses cache without re-fetching /messages
+    final cachedChats = await chatService.getChats();
+    expect(cachedChats[0]['last_message_type'], 'voice');
+    expect(messageFetchCountForChat101, 1);
+  });
+
+  testWidgets('ChatsScreen renders voice, location, file and photo labels accurately',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: ChatsScreen()));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(find.text('🎤 Голосовое сообщение'), findsOneWidget);
+    expect(find.text('📍 Геолокация'), findsOneWidget);
+    expect(find.text('📎 Файл'), findsOneWidget);
+    expect(find.text('📷 Фотография'), findsOneWidget);
+  });
+
+  testWidgets('ChatScreen sends voice once and renders only one VoiceMessagePlayer',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: ChatScreen(chatId: '105')));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byType(VoiceMessagePlayer), findsNothing);
+
+    // Start recording via long press on mic button and verify rapid double-tap send sends only 1 voice message
+    await tester.longPress(find.byIcon(Icons.mic));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    final sendVoiceBtn = find.byIcon(Icons.arrow_upward_rounded);
+    expect(sendVoiceBtn, findsOneWidget);
+
+    await tester.tap(sendVoiceBtn);
+    await tester.tap(sendVoiceBtn, warnIfMissed: false);
+    for (int i = 0; i < 4; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(sendVoicePostCount, 1);
+    expect(find.byType(VoiceMessagePlayer), findsOneWidget);
+  });
+}

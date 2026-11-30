@@ -1,10 +1,11 @@
 // lib/screens/favorites_screen.dart
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:open_file/open_file.dart';
 import '../services/file_save_helper.dart';
 import '../theme/app_spacing.dart';
 import '../widgets/gradient_scaffold.dart';
+import '../widgets/kb_attachment_tile.dart';
+import '../utils/app_notifications.dart';
 import '../widgets/responsive_layout.dart';
 import '../widgets/skeletons.dart';
 import '../widgets/animated_card.dart';
@@ -32,7 +33,6 @@ class _FavoritesScreenState extends State<FavoritesScreen>
   bool _loadingFaqs = false;
   bool _showingArticleDetail = false;
 
-  final List<int> _downloadingAttachmentIds = [];
   final Set<String> _downloadedAttachmentNames = {};
 
   @override
@@ -166,18 +166,6 @@ class _FavoritesScreenState extends State<FavoritesScreen>
     _searchController.dispose();
     _searchFocusNode.dispose();
     super.dispose();
-  }
-
-  void _showError(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: Colors.red,
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 3),
-      ),
-    );
   }
 
   @override
@@ -465,11 +453,10 @@ class _FavoritesScreenState extends State<FavoritesScreen>
                     });
                   } catch (e) {
                     if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Не удалось обновить избранное'),
-                          duration: Duration(seconds: 2),
-                        ),
+                      AppNotifications.show(
+                        context,
+                        'Не удалось обновить избранное',
+                        duration: const Duration(seconds: 2),
                       );
                     }
                   }
@@ -608,11 +595,10 @@ class _FavoritesScreenState extends State<FavoritesScreen>
                     });
                   } catch (e) {
                     if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Не удалось обновить избранное'),
-                          duration: Duration(seconds: 2),
-                        ),
+                      AppNotifications.show(
+                        context,
+                        'Не удалось обновить избранное',
+                        duration: const Duration(seconds: 2),
                       );
                     }
                   }
@@ -646,165 +632,6 @@ class _FavoritesScreenState extends State<FavoritesScreen>
         ],
       ),
     );
-  }
-
-  Future<void> _openDownloadedAttachment(String fileName) async {
-    final localPath = await FileSaveHelper.getLocalFilePath(fileName);
-    if (localPath != null) {
-      final result = await OpenFile.open(localPath);
-      if (result.type != ResultType.done && mounted) {
-        _showError('Не удалось открыть файл: ${result.message}');
-      }
-    } else {
-      _showError('Файл не найден на устройстве');
-    }
-  }
-
-  Future<void> _downloadAttachment(
-      int articleId, Map<String, dynamic> att) async {
-    final attId = att['id'];
-    final attTitle = att['title'] ?? 'Вложение';
-    final fileUrl = att['file_url'] ?? att['url'];
-    final fileName = FileSaveHelper.ensureExtension(attTitle, fileUrl);
-
-    if (await FileSaveHelper.isFileDownloaded(fileName)) {
-      if (mounted) {
-        setState(() {
-          _downloadedAttachmentNames.add(fileName);
-        });
-      }
-      await _openDownloadedAttachment(fileName);
-      return;
-    }
-
-    if (!mounted) return;
-    setState(() {
-      _downloadingAttachmentIds.add(attId);
-    });
-
-    final theme = Theme.of(context);
-
-    double progress = 0.0;
-    bool isDownloading = true;
-    String? errorMsg;
-    StateSetter? dialogSetState;
-
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          dialogSetState = setDialogState;
-          return AlertDialog(
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-            title: Text(attTitle,
-                style:
-                    const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (isDownloading) ...[
-                  const SizedBox(height: 8),
-                  LinearProgressIndicator(
-                    value: progress > 0 ? progress : null,
-                    backgroundColor:
-                        theme.colorScheme.surfaceContainerHighest,
-                    valueColor: AlwaysStoppedAnimation<Color>(
-                        theme.colorScheme.primary),
-                  ),
-                  const SizedBox(height: AppSpacing.base),
-                  Text(
-                    progress > 0
-                        ? 'Загрузка: ${(progress * 100).toStringAsFixed(0)}%'
-                        : 'Подготовка к загрузке...',
-                    style: TextStyle(
-                        color: theme.colorScheme.onSurfaceVariant),
-                    textAlign: TextAlign.start,
-                  ),
-                ] else if (errorMsg != null) ...[
-                  const Icon(Icons.error_outline, color: Colors.red, size: 40),
-                  const SizedBox(height: AppSpacing.base),
-                  Text(errorMsg!,
-                      style:
-                          const TextStyle(color: Colors.red, fontSize: 13),
-                      textAlign: TextAlign.center),
-                ] else ...[
-                  const Icon(Icons.check_circle_outline,
-                      color: Colors.green, size: 40),
-                  const SizedBox(height: AppSpacing.base),
-                  const Text('Файл открывается...',
-                      textAlign: TextAlign.center),
-                ],
-              ],
-            ),
-            actions: [
-              if (!isDownloading)
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('ОК'),
-                )
-            ],
-          );
-        },
-      ),
-    );
-
-    try {
-      final bytes = await knowledgeService.downloadKbAttachmentBytes(
-        articleId,
-        attId,
-        onProgress: (sent, total) {
-          if (total > 0) {
-            dialogSetState?.call(() {
-              progress = sent / total;
-            });
-          }
-        },
-      );
-
-      final savePath = await FileSaveHelper.saveFile(
-        context: context,
-        bytes: bytes,
-        fileName: fileName,
-      );
-
-      dialogSetState?.call(() {
-        isDownloading = false;
-      });
-      if (!mounted) return;
-      Navigator.pop(context);
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Файл сохранен: $savePath'),
-          backgroundColor: Colors.green,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-
-      if (mounted) {
-        setState(() {
-          _downloadingAttachmentIds.remove(attId);
-          _downloadedAttachmentNames.add(fileName);
-        });
-      }
-
-      if (!kIsWeb) {
-        await OpenFile.open(savePath);
-      }
-    } catch (e) {
-      dialogSetState?.call(() {
-        isDownloading = false;
-        errorMsg = e.toString();
-      });
-    } finally {
-      if (mounted) {
-        setState(() {
-          _downloadingAttachmentIds.remove(attId);
-        });
-      }
-    }
   }
 
   void _showArticleDetail(int articleId) async {
@@ -846,7 +673,7 @@ class _FavoritesScreenState extends State<FavoritesScreen>
           builder: (context, setModalState) {
             double dragDistance = 0;
             return Container(
-              height: MediaQuery.of(context).size.height * 0.85,
+              height: MediaQuery.of(context).size.height * 0.75,
               decoration: BoxDecoration(
                 color: theme.colorScheme.surface,
                 borderRadius:
@@ -941,13 +768,10 @@ class _FavoritesScreenState extends State<FavoritesScreen>
                                     }
                                   } catch (e) {
                                     if (context.mounted) {
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        const SnackBar(
-                                          content: Text(
-                                              'Не удалось обновить избранное'),
-                                          duration: Duration(seconds: 2),
-                                        ),
+                                      AppNotifications.show(
+                                        context,
+                                        'Не удалось обновить избранное',
+                                        duration: const Duration(seconds: 2),
                                       );
                                     }
                                   }
@@ -986,54 +810,22 @@ class _FavoritesScreenState extends State<FavoritesScreen>
                             Text('Вложения:',
                                 style: theme.textTheme.titleSmall),
                             ...article['attachments'].map<Widget>((att) {
-                              final attId = att['id'];
-                              final fileUrl = att['file_url'] ?? att['url'];
-                              final fileName = FileSaveHelper.ensureExtension(
-                                  att['title'] ?? 'Вложение', fileUrl);
-                              final isDownloaded =
-                                  _downloadedAttachmentNames.contains(fileName);
-                              final isDownloading =
-                                  _downloadingAttachmentIds.contains(attId);
-                              return Material(
-                                color: theme.colorScheme.surface,
-                                child: ListTile(
-                                  title: Text(att['title']),
-                                  trailing: isDownloading
-                                      ? const SizedBox(
-                                          width: 24,
-                                          height: 24,
-                                          child: CircularProgressIndicator(
-                                              strokeWidth: 2),
-                                        )
-                                      : isDownloaded && !kIsWeb
-                                          ? OutlinedButton.icon(
-                                              icon: const Icon(
-                                                  Icons.visibility,
-                                                  size: 16),
-                                              label:
-                                                  const Text('Просмотр'),
-                                              style: OutlinedButton.styleFrom(
-                                                foregroundColor:
-                                                    theme.colorScheme.primary,
-                                                side: BorderSide(
-                                                    color: theme
-                                                        .colorScheme.primary),
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                        horizontal: 10,
-                                                        vertical: 8),
-                                              ),
-                                              onPressed: () =>
-                                                  _openDownloadedAttachment(
-                                                      fileName),
-                                            )
-                                          : ElevatedButton(
-                                              onPressed: () =>
-                                                  _downloadAttachment(
-                                                      articleId, att),
-                                              child: const Text('Скачать'),
-                                            ),
-                                ),
+                              return KbAttachmentTile(
+                                articleId: articleId,
+                                attachment: Map<String, dynamic>.from(att as Map),
+                                downloadedFileNames: _downloadedAttachmentNames,
+                                onFileDownloaded: (fileName) {
+                                  if (context.mounted) {
+                                    setModalState(() {
+                                      _downloadedAttachmentNames.add(fileName);
+                                    });
+                                  }
+                                  if (mounted) {
+                                    setState(() {
+                                      _downloadedAttachmentNames.add(fileName);
+                                    });
+                                  }
+                                },
                               );
                             }),
                           ],
@@ -1050,9 +842,7 @@ class _FavoritesScreenState extends State<FavoritesScreen>
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('Ошибка загрузки: $e'),
-            backgroundColor: Colors.red));
+        AppNotifications.show(context, 'Ошибка загрузки: $e');
       }
     } finally {
       _showingArticleDetail = false;
@@ -1171,13 +961,10 @@ class _FavoritesScreenState extends State<FavoritesScreen>
                                   }
                                 } catch (e) {
                                   if (context.mounted) {
-                                    ScaffoldMessenger.of(context)
-                                        .showSnackBar(
-                                      const SnackBar(
-                                        content: Text(
-                                            'Не удалось обновить избранное'),
-                                        duration: Duration(seconds: 2),
-                                      ),
+                                    AppNotifications.show(
+                                      context,
+                                      'Не удалось обновить избранное',
+                                      duration: const Duration(seconds: 2),
                                     );
                                   }
                                 }

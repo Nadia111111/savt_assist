@@ -43,7 +43,8 @@ class MainNavigationContainerState extends State<MainNavigationContainer>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _currentIndex = _isGuestMode ? 0 : widget.initialTab;
+    final maxTab = _isGuestMode ? 1 : 3;
+    _currentIndex = widget.initialTab.clamp(0, maxTab);
     _pageController = PageController(initialPage: _currentIndex);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {

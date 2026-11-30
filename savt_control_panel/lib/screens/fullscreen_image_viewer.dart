@@ -10,6 +10,7 @@ import '../widgets/auth_image.dart';
 import '../widgets/web_html_image.dart';
 import 'image_editor_screen.dart';
 import '../main.dart';
+import '../utils/app_notifications.dart';
 import '../utils/download_helper.dart';
 
 class FullscreenImageViewer extends StatefulWidget {
@@ -331,16 +332,7 @@ class _FullscreenImageViewerState extends State<FullscreenImageViewer> with Sing
         } catch (_) {}
       }
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Ошибка скачивания: $e',
-                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
-            backgroundColor: AppColors.error,
-            behavior: SnackBarBehavior.floating,
-            width: kIsWeb ? 420 : null,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          ),
-        );
+        AppNotifications.show(context, 'Ошибка скачивания: $e');
       }
     } finally {
       progressController.close();
@@ -354,17 +346,9 @@ class _FullscreenImageViewerState extends State<FullscreenImageViewer> with Sing
       final bytes = await _getImageBytes();
       if (!mounted) return;
       if (bytes == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text(
-              'Не удалось загрузить данные изображения для редактирования',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
-            ),
-            backgroundColor: AppColors.error,
-            behavior: SnackBarBehavior.floating,
-            width: kIsWeb ? 420 : null,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          ),
+        AppNotifications.show(
+          context,
+          'Не удалось загрузить данные изображения для редактирования',
         );
         return;
       }

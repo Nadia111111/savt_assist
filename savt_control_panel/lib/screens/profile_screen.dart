@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_colors.dart';
+import '../utils/app_notifications.dart';
 import '../services/app_theme.dart';
 import '../widgets/gradient_scaffold.dart';
 import '../widgets/skeletons.dart';
@@ -103,12 +104,9 @@ class ProfileScreenState extends State<ProfileScreen> {
     );
     if (clearedBytes != null && mounted) {
       final formatted = AppCacheService.formatBytes(clearedBytes);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Кэш успешно очищен (освобождено $formatted)'),
-          backgroundColor: Colors.green,
-          behavior: SnackBarBehavior.floating,
-        ),
+      AppNotifications.show(
+        context,
+        'Кэш успешно очищен (освобождено $formatted)',
       );
       _loadCacheSize();
     }
@@ -132,11 +130,7 @@ class ProfileScreenState extends State<ProfileScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Ошибка загрузки профиля: $e'),
-              backgroundColor: Colors.red),
-        );
+        AppNotifications.show(context, 'Ошибка загрузки профиля: $e');
       }
     } finally {
       _isLoadingUserData = false;
@@ -435,13 +429,7 @@ class ProfileScreenState extends State<ProfileScreen> {
   }
 
   void _showError(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: Colors.red,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    AppNotifications.show(context, message);
   }
 
   Future<void> _logout() async {
@@ -566,12 +554,7 @@ class ProfileScreenState extends State<ProfileScreen> {
                       '/auth',
                       (route) => false,
                     );
-                    ScaffoldMessenger.of(this.context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Аккаунт успешно удален'),
-                        backgroundColor: Colors.green,
-                      ),
-                    );
+                    AppNotifications.show(this.context, 'Аккаунт успешно удален');
                   }
                 } on AuthException catch (e) {
                   if (mounted) {
@@ -821,12 +804,9 @@ const Text(
                             Navigator.pop(ctx);
                           }
                           if (mounted) {
-                            ScaffoldMessenger.of(this.context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                    'Запрос на верификацию успешно отправлен!'),
-                                backgroundColor: Colors.green,
-                              ),
+                            AppNotifications.show(
+                              this.context,
+                              'Запрос на верификацию успешно отправлен!',
                             );
                           }
                         } catch (e) {
@@ -834,12 +814,7 @@ const Text(
                             setStateDialog(() {
                               isSubmitting = false;
                             });
-                            ScaffoldMessenger.of(ctx).showSnackBar(
-                              SnackBar(
-                                content: Text('Ошибка: $e'),
-                                backgroundColor: Colors.red,
-                              ),
-                            );
+                            AppNotifications.show(ctx, 'Ошибка: $e');
                           }
                         }
                       },

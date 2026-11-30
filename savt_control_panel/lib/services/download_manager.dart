@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:open_file/open_file.dart';
 import '../main.dart';
+import '../utils/app_notifications.dart';
 import 'file_save_helper.dart';
 
 /// Статус задачи скачивания
@@ -20,6 +21,7 @@ enum DownloadStatus {
 /// Задача в очереди скачивания
 class DownloadTask {
   final int docId;
+  final String taskKey;
   final String fileName;
   final CancelToken cancelToken;
   final Future<List<int>> Function(
@@ -37,11 +39,13 @@ class DownloadTask {
 
   DownloadTask({
     required this.docId,
+    String? taskKey,
     required this.fileName,
     required this.downloadAction,
     this.onCompleted,
     CancelToken? cancelToken,
-  })  : cancelToken = cancelToken ?? CancelToken(),
+  })  : taskKey = taskKey ?? 'doc_$docId',
+        cancelToken = cancelToken ?? CancelToken(),
         status = DownloadStatus.queued;
 }
 
@@ -65,19 +69,28 @@ class DownloadManager extends ChangeNotifier {
 
   bool get isDownloading => currentTaskNotifier.value != null;
 
-  /// Проверка: скачивается ли конкретный документ прямо сейчас
-  bool isDocDownloading(int docId) =>
-      currentTaskNotifier.value?.docId == docId;
+  /// Проверка: скачивается ли конкретная задача по ключу прямо сейчас
+  bool isKeyDownloading(String key) =>
+      currentTaskNotifier.value?.taskKey == key;
 
-  /// Проверка: находится ли документ в очереди ожидания
-  bool isDocQueued(int docId) => tasksNotifier.value.any(
-      (t) => t.docId == docId && t.status == DownloadStatus.queued);
+  /// Проверка: находится ли задача по ключу в очереди ожидания
+  bool isKeyQueued(String key) => tasksNotifier.value.any(
+      (t) => t.taskKey == key && t.status == DownloadStatus.queued);
 
-  /// Проверка: документ либо скачивается, либо уже в очереди
-  bool isDocActive(int docId) => tasksNotifier.value.any((t) =>
-      t.docId == docId &&
+  /// Проверка: задача по ключу либо скачивается, либо уже в очереди
+  bool isKeyActive(String key) => tasksNotifier.value.any((t) =>
+      t.taskKey == key &&
       (t.status == DownloadStatus.queued ||
           t.status == DownloadStatus.downloading));
+
+  /// Проверка: скачивается ли конкретный документ прямо сейчас
+  bool isDocDownloading(int docId) => isKeyDownloading('doc_$docId');
+
+  /// Проверка: находится ли документ в очереди ожидания
+  bool isDocQueued(int docId) => isKeyQueued('doc_$docId');
+
+  /// Проверка: документ либо скачивается, либо уже в очереди
+  bool isDocActive(int docId) => isKeyActive('doc_$docId');
 
   /// Количество активных задач (скачивающихся + в очереди)
   int get activeCount => tasksNotifier.value
@@ -86,10 +99,11 @@ class DownloadManager extends ChangeNotifier {
           t.status == DownloadStatus.downloading)
       .length;
 
-  /// Добавление документа в очередь на скачивание (поддерживает 10 и более файлов)
+  /// Добавление документа/файла в очередь на скачивание (поддерживает 10 и более файлов)
   Future<void> startDownload({
     required BuildContext context,
-    required int docId,
+    int docId = 0,
+    String? taskKey,
     required String fileName,
     required Future<List<int>> Function(
       CancelToken cancelToken,
@@ -97,17 +111,17 @@ class DownloadManager extends ChangeNotifier {
     ) downloadAction,
     Future<void> Function(String savePath)? onCompleted,
   }) async {
+    final resolvedKey = taskKey ?? 'doc_$docId';
+
     // Если файл уже скачивается или в очереди — уведомляем
-    if (isDocActive(docId)) {
+    if (isKeyActive(resolvedKey)) {
       final navContext =
           ControlPanelApp.navigatorKey.currentContext ?? context;
       if (navContext.mounted) {
-        ScaffoldMessenger.of(navContext).showSnackBar(
-          SnackBar(
-            content: Text('Файл "$fileName" уже в очереди скачивания'),
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 2),
-          ),
+        AppNotifications.show(
+          navContext,
+          'Файл "$fileName" уже в очереди скачивания',
+          duration: const Duration(seconds: 2),
         );
       }
       return;
@@ -115,6 +129,7 @@ class DownloadManager extends ChangeNotifier {
 
     final task = DownloadTask(
       docId: docId,
+      taskKey: resolvedKey,
       fileName: fileName,
       downloadAction: downloadAction,
       onCompleted: onCompleted,
@@ -135,12 +150,10 @@ class DownloadManager extends ChangeNotifier {
               t.status == DownloadStatus.downloading)
           .length;
       if (navContext.mounted) {
-        ScaffoldMessenger.of(navContext).showSnackBar(
-          SnackBar(
-            content: Text('Добавлено в очередь ($queuePos): "$fileName"'),
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 2),
-          ),
+        AppNotifications.show(
+          navContext,
+          'Добавлено в очередь ($queuePos): "$fileName"',
+          duration: const Duration(seconds: 2),
         );
       }
     } else {
@@ -177,12 +190,10 @@ class DownloadManager extends ChangeNotifier {
 
     final navContext = ControlPanelApp.navigatorKey.currentContext;
     if (navContext != null && navContext.mounted) {
-      ScaffoldMessenger.of(navContext).showSnackBar(
-        SnackBar(
-          content: Text('Скачивание "${task.fileName}" отменено'),
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 2),
-        ),
+      AppNotifications.show(
+        navContext,
+        'Скачивание "${task.fileName}" отменено',
+        duration: const Duration(seconds: 2),
       );
     }
   }
@@ -205,12 +216,10 @@ class DownloadManager extends ChangeNotifier {
 
     final navContext = ControlPanelApp.navigatorKey.currentContext;
     if (navContext != null && navContext.mounted) {
-      ScaffoldMessenger.of(navContext).showSnackBar(
-        const SnackBar(
-          content: Text('Все скачивания отменены'),
-          behavior: SnackBarBehavior.floating,
-          duration: Duration(seconds: 2),
-        ),
+      AppNotifications.show(
+        navContext,
+        'Все скачивания отменены',
+        duration: const Duration(seconds: 2),
       );
     }
   }
@@ -220,110 +229,123 @@ class DownloadManager extends ChangeNotifier {
     if (_isProcessing) return;
     _isProcessing = true;
 
-    while (true) {
-      final list = tasksNotifier.value;
-      final queuedIndex =
-          list.indexWhere((t) => t.status == DownloadStatus.queued);
+    try {
+      while (true) {
+        final list = tasksNotifier.value;
+        final queuedIndex =
+            list.indexWhere((t) => t.status == DownloadStatus.queued);
 
-      if (queuedIndex == -1) {
-        break; // Нет больше файлов в очереди
-      }
-
-      final task = list[queuedIndex];
-      task.status = DownloadStatus.downloading;
-      currentTaskNotifier.value = task;
-      tasksNotifier.value = List.from(tasksNotifier.value);
-      notifyListeners();
-
-      try {
-        final bytes = await task.downloadAction(
-          task.cancelToken,
-          (received, total) {
-            task.receivedBytes = received;
-            task.totalBytes = total;
-            if (total > 0) {
-              task.progress = (received / total).clamp(0.0, 1.0);
-            }
-            // Обновляем прогресс
-            currentTaskNotifier.value = task;
-            notifyListeners();
-          },
-        );
-
-        final rootContext = ControlPanelApp.navigatorKey.currentContext;
-        if (rootContext != null && rootContext.mounted) {
-          final savePath = await FileSaveHelper.saveFile(
-            context: rootContext,
-            bytes: bytes,
-            fileName: task.fileName,
-          );
-          task.savePath = savePath;
-          task.status = DownloadStatus.completed;
-          tasksNotifier.value = List.from(tasksNotifier.value);
-          notifyListeners();
-
-          if (task.onCompleted != null) {
-            await task.onCompleted!(savePath);
-          }
-
-          if (rootContext.mounted && !kIsWeb) {
-            ScaffoldMessenger.of(rootContext).showSnackBar(
-              SnackBar(
-                content: Text('Файл "${task.fileName}" успешно скачан'),
-                behavior: SnackBarBehavior.floating,
-                backgroundColor: const Color(0xFF10B981),
-                duration: const Duration(seconds: 2),
-                action: (savePath != 'Галерея')
-                    ? SnackBarAction(
-                        label: 'Открыть',
-                        textColor: Colors.white,
-                        onPressed: () {
-                          OpenFile.open(savePath);
-                        },
-                      )
-                    : null,
-              ),
-            );
-          }
-
-          if (savePath != 'Галерея' && !kIsWeb) {
-            final result = await OpenFile.open(savePath);
-            if (result.type != ResultType.done && rootContext.mounted) {
-              debugPrint('Could not auto-open file: ${result.message}');
-            }
-          }
+        if (queuedIndex == -1) {
+          break; // Нет больше файлов в очереди
         }
-      } catch (e) {
-        final wasCancelled = CancelToken.isCancel(e as dynamic) ||
-            e.toString().contains('cancelled_by_user') ||
-            e.toString().contains('Загрузка отменена');
 
-        if (wasCancelled) {
-          task.status = DownloadStatus.cancelled;
-        } else {
-          task.status = DownloadStatus.failed;
-          task.error = e.toString();
-          final rootContext = ControlPanelApp.navigatorKey.currentContext;
-          if (rootContext != null && rootContext.mounted) {
-            ScaffoldMessenger.of(rootContext).showSnackBar(
-              SnackBar(
-                content: Text('Ошибка скачивания "${task.fileName}": $e'),
-                backgroundColor: Colors.red,
-                behavior: SnackBarBehavior.floating,
-              ),
-            );
-          }
-        }
+        final task = list[queuedIndex];
+        task.status = DownloadStatus.downloading;
+        currentTaskNotifier.value = task;
         tasksNotifier.value = List.from(tasksNotifier.value);
         notifyListeners();
+
+        try {
+          final bytes = await task.downloadAction(
+            task.cancelToken,
+            (received, total) {
+              task.receivedBytes = received;
+              task.totalBytes = total;
+              if (total > 0) {
+                task.progress = (received / total).clamp(0.0, 1.0);
+              }
+              // Обновляем прогресс
+              currentTaskNotifier.value = task;
+              notifyListeners();
+            },
+          );
+
+          if (task.status == DownloadStatus.cancelled ||
+              task.cancelToken.isCancelled) {
+            task.status = DownloadStatus.cancelled;
+            continue;
+          }
+
+          final rootContext = ControlPanelApp.navigatorKey.currentContext;
+          if (rootContext != null && rootContext.mounted) {
+            if (kIsWeb && bytes.isEmpty) {
+              task.status = DownloadStatus.completed;
+              tasksNotifier.value = List.from(tasksNotifier.value);
+              notifyListeners();
+              if (task.onCompleted != null) {
+                await task.onCompleted!('');
+              }
+            } else {
+              final savePath = await FileSaveHelper.saveFile(
+                context: rootContext,
+                bytes: bytes,
+                fileName: task.fileName,
+                showNotification: kIsWeb,
+              );
+              task.savePath = savePath;
+              task.status = DownloadStatus.completed;
+              tasksNotifier.value = List.from(tasksNotifier.value);
+              notifyListeners();
+
+              if (task.onCompleted != null) {
+                await task.onCompleted!(savePath);
+              }
+
+              if (rootContext.mounted && !kIsWeb) {
+                AppNotifications.show(
+                  rootContext,
+                  'Файл "${task.fileName}" успешно скачан',
+                  duration: const Duration(seconds: 2),
+                  actionLabel: (savePath != 'Галерея') ? 'Открыть' : null,
+                  onAction: (savePath != 'Галерея')
+                      ? () {
+                          OpenFile.open(savePath);
+                        }
+                      : null,
+                );
+              }
+
+              if (savePath != 'Галерея' && !kIsWeb) {
+                try {
+                  final result = await OpenFile.open(savePath);
+                  if (result.type != ResultType.done && rootContext.mounted) {
+                    debugPrint('Could not auto-open file: ${result.message}');
+                  }
+                } catch (openErr) {
+                  debugPrint('Could not auto-open file: $openErr');
+                }
+              }
+            }
+          }
+        } catch (e) {
+          final wasCancelled = (e is DioException && CancelToken.isCancel(e)) ||
+              e.toString().contains('cancelled_by_user') ||
+              e.toString().contains('Загрузка отменена');
+
+          if (wasCancelled) {
+            task.status = DownloadStatus.cancelled;
+          } else {
+            task.status = DownloadStatus.failed;
+            task.error = e.toString();
+            final rootContext = ControlPanelApp.navigatorKey.currentContext;
+            if (rootContext != null && rootContext.mounted) {
+              AppNotifications.show(
+                rootContext,
+                'Ошибка скачивания "${task.fileName}": $e',
+              );
+            }
+          }
+          tasksNotifier.value = List.from(tasksNotifier.value);
+          notifyListeners();
+        }
+
+        // Небольшая пауза между скачиваниями
+        await Future.delayed(const Duration(milliseconds: 200));
       }
-
-      // Небольшая пауза между скачиваниями
-      await Future.delayed(const Duration(milliseconds: 200));
+    } finally {
+      _isProcessing = false;
+      currentTaskNotifier.value = null;
     }
-
-    _isProcessing = false;
-    currentTaskNotifier.value = null;
 
     final activeRemaining = tasksNotifier.value.where((t) =>
         t.status == DownloadStatus.queued ||
@@ -336,13 +358,10 @@ class DownloadManager extends ChangeNotifier {
       if (completed > 1) {
         final rootContext = ControlPanelApp.navigatorKey.currentContext;
         if (rootContext != null && rootContext.mounted) {
-          ScaffoldMessenger.of(rootContext).showSnackBar(
-            SnackBar(
-              content: Text('Все файлы скачаны (всего $completed)'),
-              behavior: SnackBarBehavior.floating,
-              backgroundColor: const Color(0xFF10B981),
-              duration: const Duration(seconds: 3),
-            ),
+          AppNotifications.show(
+            rootContext,
+            'Все файлы скачаны (всего $completed)',
+            duration: const Duration(seconds: 3),
           );
         }
       }
@@ -392,11 +411,15 @@ class DownloadOverlayWidget extends StatelessWidget {
         return ValueListenableBuilder<bool>(
           valueListenable: DownloadManager.instance.isMinimizedNotifier,
           builder: (context, isMinimized, _) {
-            if (isMinimized) {
-              return DownloadMiniWindowWidget(tasks: activeTasks);
-            } else {
-              return DownloadExpandedModalWidget(tasks: activeTasks);
-            }
+            return Overlay(
+              initialEntries: [
+                OverlayEntry(
+                  builder: (_) => isMinimized
+                      ? DownloadMiniWindowWidget(tasks: activeTasks)
+                      : DownloadExpandedModalWidget(tasks: activeTasks),
+                ),
+              ],
+            );
           },
         );
       },
