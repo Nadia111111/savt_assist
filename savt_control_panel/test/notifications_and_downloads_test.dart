@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:control_panel/main.dart';
 import 'package:control_panel/screens/chat_screen.dart';
 import 'package:control_panel/screens/knowledge_screen.dart';
+import 'package:control_panel/screens/my_documents_screen.dart';
 import 'package:control_panel/services/api_client.dart';
 import 'package:control_panel/services/auth_service.dart';
 import 'package:control_panel/services/cabinet_service.dart';
@@ -161,7 +162,8 @@ void main() {
             );
           }
           if (path == '/kb/articles/1/attachments/55/download' ||
-              path == '/contract.pdf') {
+              path == '/contract.pdf' ||
+              path == '/documents/301/download') {
             if (pendingDownloadCompleter != null) {
               await pendingDownloadCompleter!.future;
             }
@@ -235,6 +237,27 @@ void main() {
           if (path == '/chats/106/settings' || path == '/chats/settings/global') {
             return handler.resolve(
               Response(requestOptions: options, statusCode: 200, data: {}),
+            );
+          }
+          if (path == '/documents') {
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'items': [
+                    {
+                      'id': 301,
+                      'title': 'Паспорт изделия',
+                      'file_url': '/documents/301/download',
+                      'file_type': 'pdf',
+                      'has_access': true,
+                      'cabinet_id': 1,
+                      'cabinet_name': 'ШУ-1',
+                    },
+                  ],
+                },
+              ),
             );
           }
           return handler.resolve(
@@ -604,6 +627,103 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byType(DownloadMiniWindowWidget), findsOneWidget);
     expect(find.byType(DownloadExpandedModalWidget), findsNothing);
+
+    // Expand again, then swipe down on header to minimize
+    await tester.tap(find.byIcon(Icons.open_in_full_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(DownloadExpandedModalWidget), findsOneWidget);
+
+    await tester.drag(find.text('Загрузка файлов'), const Offset(0, 100));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(DownloadMiniWindowWidget), findsOneWidget);
+    expect(find.byType(DownloadExpandedModalWidget), findsNothing);
+
+    // Expand again, then simulate Android Back button / gesture -> minimizes instead of popping
+    await tester.tap(find.byIcon(Icons.open_in_full_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(DownloadExpandedModalWidget), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(DownloadMiniWindowWidget), findsOneWidget);
+    expect(find.byType(DownloadExpandedModalWidget), findsNothing);
+    expect(find.text('Background Action'), findsOneWidget);
+
+    DownloadManager.instance.cancelAll();
+    pendingDownloadCompleter!.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+  });
+
+  testWidgets(
+      'MyDocumentsScreen downloads via DownloadManager, minimizes, and allows free navigation with active mini window',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    pendingDownloadCompleter = Completer<void>();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: ControlPanelApp.navigatorKey,
+        builder: (context, child) => DownloadOverlayWrapper(child: child!),
+        home: const MyDocumentsScreen(),
+      ),
+    );
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.text('Паспорт изделия'), findsOneWidget);
+    expect(find.byType(DocumentActionButton), findsOneWidget);
+
+    await tester.tap(find.text('Скачать'));
+    for (int i = 0; i < 3; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    expect(find.text('Загрузка файла'), findsNothing);
+    expect(find.byType(DownloadExpandedModalWidget), findsOneWidget);
+
+    // Minimize modal
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(DownloadMiniWindowWidget), findsOneWidget);
+
+    // Navigate to another route while download stays minimized
+    unawaited(
+      Navigator.of(tester.element(find.byType(MyDocumentsScreen))).push(
+        MaterialPageRoute(
+          builder: (_) => const Scaffold(body: Center(child: Text('Second Page'))),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text('Second Page'), findsOneWidget);
+    expect(find.byType(DownloadMiniWindowWidget), findsOneWidget);
+    expect(find.text('Паспорт изделия.pdf'), findsOneWidget);
+
+    // Expand from Second Page to inspect download list
+    await tester.tap(find.byIcon(Icons.open_in_full_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(DownloadExpandedModalWidget), findsOneWidget);
+    expect(find.text('Загрузка файлов'), findsOneWidget);
 
     DownloadManager.instance.cancelAll();
     pendingDownloadCompleter!.complete();

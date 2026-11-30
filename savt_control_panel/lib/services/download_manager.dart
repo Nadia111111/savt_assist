@@ -398,37 +398,6 @@ class DownloadOverlayWidget extends StatelessWidget {
     return ValueListenableBuilder<List<DownloadTask>>(
       valueListenable: DownloadManager.instance.tasksNotifier,
       builder: (context, tasks, _) {
-        final hasActiveTasks = tasks.any((t) =>
-            t.status == DownloadStatus.queued ||
-            t.status == DownloadStatus.downloading);
-
-        if (!hasActiveTasks) {
-          return const SizedBox.shrink();
-        }
-
-        // Overlay оборачивает динамическое содержимое целиком, чтобы
-        // переключение между модальным окном и мини-окном и обновления очереди
-        // перерисовывались внутри активной OverlayEntry.
-        return Overlay(
-          initialEntries: [
-            OverlayEntry(
-              builder: (_) => const _DownloadOverlayContent(),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _DownloadOverlayContent extends StatelessWidget {
-  const _DownloadOverlayContent();
-
-  @override
-  Widget build(BuildContext context) {
-    return ValueListenableBuilder<List<DownloadTask>>(
-      valueListenable: DownloadManager.instance.tasksNotifier,
-      builder: (context, tasks, _) {
         final activeTasks = tasks
             .where((t) =>
                 t.status == DownloadStatus.queued ||
@@ -458,10 +427,39 @@ class _DownloadOverlayContent extends StatelessWidget {
 }
 
 /// Развернутое модальное окно скачивания (с поддержкой очереди из 10+ файлов)
-class DownloadExpandedModalWidget extends StatelessWidget {
+class DownloadExpandedModalWidget extends StatefulWidget {
   final List<DownloadTask> tasks;
 
   const DownloadExpandedModalWidget({super.key, required this.tasks});
+
+  @override
+  State<DownloadExpandedModalWidget> createState() =>
+      _DownloadExpandedModalWidgetState();
+}
+
+class _DownloadExpandedModalWidgetState
+    extends State<DownloadExpandedModalWidget> with WidgetsBindingObserver {
+  double _dragDistance = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Future<bool> didPopRoute() async {
+    // Кнопка «Назад» / жест возврата на телефоне сворачивает окно загрузки,
+    // не закрывая экран под ним (даже вне Navigator).
+    DownloadManager.instance.minimize();
+    return true;
+  }
 
   String _formatBytes(int bytes) {
     if (bytes <= 0) return '';
@@ -474,6 +472,7 @@ class DownloadExpandedModalWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tasks = widget.tasks;
     final theme = Theme.of(context);
     final mediaQuery = MediaQuery.of(context);
     final screenSize = mediaQuery.size;
@@ -492,7 +491,6 @@ class DownloadExpandedModalWidget extends StatelessWidget {
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
-        // Нажатие кнопки «Назад» на телефоне сворачивает окно в фон
         DownloadManager.instance.minimize();
       },
       child: Stack(
@@ -535,55 +533,72 @@ class DownloadExpandedModalWidget extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Заголовок
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
-                      child: Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.primary.withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(12),
+                    // Заголовок (поддерживает свайп вниз для сворачивания)
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onVerticalDragStart: (_) => _dragDistance = 0,
+                      onVerticalDragUpdate: (details) {
+                        _dragDistance += details.primaryDelta ?? 0;
+                      },
+                      onVerticalDragEnd: (details) {
+                        final velocity = details.primaryVelocity ?? 0;
+                        if (velocity > 150 || _dragDistance > 45) {
+                          DownloadManager.instance.minimize();
+                        }
+                        _dragDistance = 0;
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: theme.colorScheme.primary.withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Icon(
+                                Icons.downloading,
+                                color: theme.colorScheme.primary,
+                                size: 24,
+                              ),
                             ),
-                            child: Icon(
-                              Icons.downloading,
-                              color: theme.colorScheme.primary,
-                              size: 24,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text(
-                                  'Загрузка файлов',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 18,
-                                  ),
-                                ),
-                                if (tasks.length > 1) ...[
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    'Всего в очереди: ${tasks.length}',
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Загрузка файлов',
                                     style: TextStyle(
-                                      fontSize: 12,
-                                      color: theme.colorScheme.onSurfaceVariant,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 18,
                                     ),
                                   ),
+                                  if (tasks.length > 1) ...[
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'Всего в очереди: ${tasks.length}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: theme.colorScheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
                                 ],
-                              ],
+                              ),
                             ),
-                          ),
-                          // Кнопка свернуть в фон
-                          IconButton(
-                            icon: const Icon(Icons.keyboard_arrow_down, size: 26),
-                            tooltip: 'Свернуть в фон',
-                            onPressed: () => DownloadManager.instance.minimize(),
-                          ),
-                        ],
+                            // Кнопка свернуть в фон
+                            Semantics(
+                              label: 'Свернуть в фон',
+                              button: true,
+                              child: IconButton(
+                                icon: const Icon(Icons.keyboard_arrow_down, size: 26),
+                                onPressed: () => DownloadManager.instance.minimize(),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                     const Divider(height: 1),
@@ -631,12 +646,15 @@ class DownloadExpandedModalWidget extends StatelessWidget {
                                               ),
                                             ),
                                           ),
-                                          IconButton(
-                                            icon: const Icon(Icons.close, size: 18),
-                                            tooltip: 'Отменить этот файл',
-                                            padding: EdgeInsets.zero,
-                                            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                                            onPressed: () => DownloadManager.instance.cancelTask(task),
+                                          Semantics(
+                                            label: 'Отменить этот файл',
+                                            button: true,
+                                            child: IconButton(
+                                              icon: const Icon(Icons.close, size: 18),
+                                              padding: EdgeInsets.zero,
+                                              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                              onPressed: () => DownloadManager.instance.cancelTask(task),
+                                            ),
                                           ),
                                         ],
                                       ),
@@ -758,12 +776,15 @@ class DownloadExpandedModalWidget extends StatelessWidget {
                                             ],
                                           ),
                                         ),
-                                        IconButton(
-                                          icon: const Icon(Icons.close, size: 16),
-                                          tooltip: 'Убрать из очереди',
-                                          padding: EdgeInsets.zero,
-                                          constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                                          onPressed: () => DownloadManager.instance.cancelTask(queued),
+                                        Semantics(
+                                          label: 'Убрать из очереди',
+                                          button: true,
+                                          child: IconButton(
+                                            icon: const Icon(Icons.close, size: 16),
+                                            padding: EdgeInsets.zero,
+                                            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                            onPressed: () => DownloadManager.instance.cancelTask(queued),
+                                          ),
                                         ),
                                       ],
                                     ),
@@ -984,12 +1005,15 @@ class _DownloadMiniWindowWidgetState extends State<DownloadMiniWindowWidget> {
                           color: theme.colorScheme.primary.withValues(alpha: 0.12),
                           shape: BoxShape.circle,
                         ),
-                        child: IconButton(
-                          icon: Icon(Icons.open_in_full_rounded, size: 15, color: theme.colorScheme.primary),
-                          tooltip: 'Развернуть',
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(),
-                          onPressed: () => DownloadManager.instance.expand(),
+                        child: Semantics(
+                          label: 'Развернуть',
+                          button: true,
+                          child: IconButton(
+                            icon: Icon(Icons.open_in_full_rounded, size: 15, color: theme.colorScheme.primary),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
+                            onPressed: () => DownloadManager.instance.expand(),
+                          ),
                         ),
                       ),
                       const SizedBox(width: 6),
@@ -1001,12 +1025,15 @@ class _DownloadMiniWindowWidgetState extends State<DownloadMiniWindowWidget> {
                           color: Colors.red.withValues(alpha: 0.12),
                           shape: BoxShape.circle,
                         ),
-                        child: IconButton(
-                          icon: const Icon(Icons.close_rounded, size: 16, color: Colors.red),
-                          tooltip: 'Отменить',
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(),
-                          onPressed: () => DownloadManager.instance.cancelTask(task),
+                        child: Semantics(
+                          label: 'Отменить',
+                          button: true,
+                          child: IconButton(
+                            icon: const Icon(Icons.close_rounded, size: 16, color: Colors.red),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
+                            onPressed: () => DownloadManager.instance.cancelTask(task),
+                          ),
                         ),
                       ),
                     ],

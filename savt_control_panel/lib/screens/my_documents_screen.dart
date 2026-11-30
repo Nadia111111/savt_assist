@@ -1,12 +1,12 @@
 // lib/screens/my_documents_screen.dart
-import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:open_file/open_file.dart';
 import '../theme/app_spacing.dart';
 import '../utils/app_notifications.dart';
+import '../services/download_manager.dart';
 import '../services/file_save_helper.dart';
-import '../utils/download_helper.dart';
+import '../widgets/document_action_button.dart';
 import '../widgets/gradient_scaffold.dart';
 import '../widgets/skeletons.dart';
 import '../widgets/animated_card.dart';
@@ -34,7 +34,6 @@ class _MyDocumentsScreenState extends State<MyDocumentsScreen> {
   int _currentPage = 1;
   String _selectedDocType = 'Все';
   String _searchQuery = '';
-  bool _downloadingDoc = false;
   bool _isSearchExpanded = false;
 
   final List<String> _docTypes = ['Все', 'pdf', 'doc', 'xls', 'other'];
@@ -167,7 +166,10 @@ class _MyDocumentsScreenState extends State<MyDocumentsScreen> {
   }
 
   Future<void> _downloadDocument(Map<String, dynamic> doc) async {
-    final docId = doc['id'];
+    final rawId = doc['id'];
+    final docId = rawId is num
+        ? rawId.toInt()
+        : (int.tryParse(rawId?.toString() ?? '') ?? 0);
     final fileUrl = doc['file_url'] ?? doc['url'];
     final fileName =
         FileSaveHelper.ensureExtension(doc['title'] ?? 'document', fileUrl);
@@ -190,56 +192,27 @@ class _MyDocumentsScreenState extends State<MyDocumentsScreen> {
     }
 
     if (!mounted) return;
-    if (_downloadingDoc) return;
-    setState(() => _downloadingDoc = true);
+    if (DownloadManager.instance.isDocDownloading(docId)) return;
 
-    final progressController = StreamController<double>.broadcast();
-
-    // Показываем анимированный диалог прогресса
-    showDownloadProgressDialog(context, fileName, progressController.stream);
-
-    try {
-      final bytes = await cabinetService.downloadDocumentWithProgress(
-        docId,
-        onProgress: (sent, total) {
-          if (total > 0) {
-            progressController.add(sent / total);
-          }
-        },
-      );
-
-      if (!mounted) return;
-      Navigator.pop(context); // закрываем диалог
-
-      final savePath = await FileSaveHelper.saveFile(
-        context: context,
-        bytes: bytes,
-        fileName: fileName,
-      );
-
-      if (!mounted) return;
-      setState(() {
-        _downloadingDoc = false;
-        _downloadedFileNames.add(fileName);
-      });
-
-      if (savePath != 'Галерея' && !kIsWeb) {
-        final result = await OpenFile.open(savePath);
-        if (result.type != ResultType.done && mounted) {
-          _showError('Не удалось открыть файл: ${result.message}');
+    await DownloadManager.instance.startDownload(
+      context: context,
+      docId: docId,
+      fileName: fileName,
+      downloadAction: (cancelToken, onProgress) {
+        return cabinetService.downloadDocumentWithProgress(
+          docId,
+          cancelToken: cancelToken,
+          onProgress: onProgress,
+        );
+      },
+      onCompleted: (savePath) async {
+        if (mounted && !kIsWeb) {
+          setState(() {
+            _downloadedFileNames.add(fileName);
+          });
         }
-      }
-    } catch (e) {
-      if (mounted) {
-        try {
-          Navigator.pop(context);
-        } catch (_) {}
-      }
-      setState(() => _downloadingDoc = false);
-      _showError('Ошибка загрузки: ${ErrorHandler.getUserFriendlyMessage(e)}');
-    } finally {
-      progressController.close();
-    }
+      },
+    );
   }
 
   Future<void> _requestDocumentAccess(Map<String, dynamic> doc) async {
@@ -528,155 +501,154 @@ class _MyDocumentsScreenState extends State<MyDocumentsScreen> {
         final cabinetName =
             doc['cabinet_object_number'] ?? doc['cabinet_name'] ?? 'ШУ';
 
+        final rawDocId = doc['id'];
+        final docId = rawDocId is num
+            ? rawDocId.toInt()
+            : (int.tryParse(rawDocId?.toString() ?? '') ?? 0);
         final fileUrl = doc['file_url'] ?? doc['url'];
         final fileName =
             FileSaveHelper.ensureExtension(doc['title'] ?? 'document', fileUrl);
         final isDownloaded = _downloadedFileNames.contains(fileName);
 
-        return AnimatedCard(
-          index: idx,
-          margin: const EdgeInsets.only(bottom: 12),
-          child: Padding(
-            padding: const EdgeInsets.all(AppSpacing.base),
-            child: Row(
-              children: [
-                // File Type Icon
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    color: _getFileIconColor(ext).withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Icon(
-                    _getFileIcon(ext),
-                    color: _getFileIconColor(ext),
-                    size: 24,
-                  ),
-                ),
-                const SizedBox(width: 14),
-                // Doc Info
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      GestureDetector(
-                        onTap: () {
-                          if (hasAccess) {
-                            if (isDownloaded && !kIsWeb) {
-                              _openDownloadedDocument(fileName);
-                            } else {
-                              _downloadDocument(doc);
-                            }
-                          } else if (!accessRequested) {
-                            _requestDocumentAccess(doc);
-                          }
-                        },
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                doc['title'] ?? 'Без названия',
-                                style: theme.textTheme.titleMedium?.copyWith(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 14,
-                                  decoration: hasAccess
-                                      ? TextDecoration.underline
-                                      : null,
-                                ),
-                              ),
-                            ),
-                            if (!hasAccess) ...[
-                              const SizedBox(width: 8),
-                              const Icon(Icons.lock,
-                                  size: 16, color: Colors.orange),
-                            ],
-                          ],
-                        ),
+        return ValueListenableBuilder<List<DownloadTask>>(
+          valueListenable: DownloadManager.instance.tasksNotifier,
+          builder: (context, _, __) {
+            final isDownloading = DownloadManager.instance.isDocDownloading(docId);
+            final isQueued = DownloadManager.instance.isDocQueued(docId);
+            final currentTask = DownloadManager.instance.currentTaskNotifier.value;
+            final taskProgress = (isDownloading &&
+                    currentTask != null &&
+                    currentTask.taskKey == 'doc_$docId')
+                ? currentTask.progress
+                : null;
+
+            return AnimatedCard(
+              index: idx,
+              margin: const EdgeInsets.only(bottom: 12),
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpacing.base),
+                child: Row(
+                  children: [
+                    // File Type Icon
+                    Container(
+                      width: 48,
+                      height: 48,
+                      decoration: BoxDecoration(
+                        color: _getFileIconColor(ext).withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(14),
                       ),
-                      const SizedBox(height: 6),
-                      Row(
+                      child: Icon(
+                        _getFileIcon(ext),
+                        color: _getFileIconColor(ext),
+                        size: 24,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    // Doc Info
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (sizeStr.isNotEmpty) ...[
-                            Text(sizeStr,
-                                style: theme.textTheme.bodySmall
-                                    ?.copyWith(color: Colors.grey)),
-                            const SizedBox(width: 8),
-                            const Text('•',
-                                style: TextStyle(
-                                    color: Colors.grey, fontSize: 10)),
-                            const SizedBox(width: 8),
-                          ],
-                          Flexible(
-                            child: GestureDetector(
-                              onTap: () {
-                                if (cabinetId != null) {
-                                  Navigator.push(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (_) => ShuDetailScreen(
-                                        shuId: cabinetId.toString(),
-                                        initialTab: 1, // Documents tab
-                                      ),
-                                    ),
-                                  );
+                          GestureDetector(
+                            onTap: () {
+                              if (hasAccess) {
+                                if (isDownloaded && !kIsWeb) {
+                                  _openDownloadedDocument(fileName);
+                                } else if (isDownloading || isQueued) {
+                                  DownloadManager.instance.expand();
+                                } else {
+                                  _downloadDocument(doc);
                                 }
-                              },
-                              child: Text(
-                                cabinetName,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: theme.colorScheme.primary,
-                                  fontWeight: FontWeight.w600,
-                                  decoration: TextDecoration.underline,
+                              } else if (!accessRequested) {
+                                _requestDocumentAccess(doc);
+                              }
+                            },
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    doc['title'] ?? 'Без названия',
+                                    style: theme.textTheme.titleMedium?.copyWith(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 14,
+                                      decoration: hasAccess
+                                          ? TextDecoration.underline
+                                          : null,
+                                    ),
+                                  ),
                                 ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                                if (!hasAccess) ...[
+                                  const SizedBox(width: 8),
+                                  const Icon(Icons.lock,
+                                      size: 16, color: Colors.orange),
+                                ],
+                              ],
                             ),
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              if (sizeStr.isNotEmpty) ...[
+                                Text(sizeStr,
+                                    style: theme.textTheme.bodySmall
+                                        ?.copyWith(color: Colors.grey)),
+                                const SizedBox(width: 8),
+                                const Text('•',
+                                    style: TextStyle(
+                                        color: Colors.grey, fontSize: 10)),
+                                const SizedBox(width: 8),
+                              ],
+                              Flexible(
+                                child: GestureDetector(
+                                  onTap: () {
+                                    if (cabinetId != null) {
+                                      Navigator.push(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (_) => ShuDetailScreen(
+                                            shuId: cabinetId.toString(),
+                                            initialTab: 1, // Documents tab
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  },
+                                  child: Text(
+                                    cabinetName,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.primary,
+                                      fontWeight: FontWeight.w600,
+                                      decoration: TextDecoration.underline,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(width: 8),
+                    // Access / Download Actions
+                    DocumentActionButton(
+                      hasAccess: hasAccess,
+                      isDownloaded: isDownloaded && !kIsWeb,
+                      isDownloading: isDownloading,
+                      isQueued: isQueued,
+                      progress: taskProgress,
+                      accessRequested: accessRequested,
+                      onDownload: () => _downloadDocument(doc),
+                      onOpen: () => _openDownloadedDocument(fileName),
+                      onRequestAccess: () => _requestDocumentAccess(doc),
+                      onShowQueue: () => DownloadManager.instance.expand(),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                // Access Actions
-                if (!hasAccess)
-                  ElevatedButton(
-                    onPressed: accessRequested
-                        ? null
-                        : () => _requestDocumentAccess(doc),
-                    style: ElevatedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 8),
-                      minimumSize: Size.zero,
-                    ),
-                    child: Text(
-                      accessRequested ? 'Ждем' : 'Доступ',
-                      style: const TextStyle(fontSize: 11),
-                    ),
-                  )
-                else
-                  IconButton(
-                    icon: _downloadingDoc
-                        ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : (isDownloaded && !kIsWeb
-                            ? Icon(Icons.visibility,
-                                color: theme.colorScheme.primary)
-                            : Icon(Icons.download,
-                                color: theme.colorScheme.primary)),
-                    tooltip: (isDownloaded && !kIsWeb) ? 'Просмотреть' : 'Скачать',
-                    onPressed: (isDownloaded && !kIsWeb)
-                        ? () => _openDownloadedDocument(fileName)
-                        : () => _downloadDocument(doc),
-                  ),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         );
       },
     );

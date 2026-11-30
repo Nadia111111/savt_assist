@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -10,8 +9,8 @@ import '../models/reclamations.dart';
 import '../widgets/skeletons.dart';
 import '../widgets/responsive_layout.dart';
 import '../widgets/auth_image.dart';
+import '../services/download_manager.dart';
 import '../services/file_save_helper.dart';
-import '../utils/download_helper.dart';
 import 'fullscreen_image_viewer.dart';
 import '../main.dart'; // reclamationsService, uploadService
 
@@ -32,7 +31,6 @@ class _ReclamationDetailScreenState extends State<ReclamationDetailScreen> {
   ReclamationsDetail? _detail;
   bool _isLoading = true;
   String? _error;
-  final Set<int> _downloadingAttachmentIds = {};
 
   @override
   void initState() {
@@ -118,52 +116,25 @@ class _ReclamationDetailScreenState extends State<ReclamationDetailScreen> {
 
     if (!mounted) return;
 
-    // Скачивание и открытие документа
-    if (_downloadingAttachmentIds.contains(attachment.id)) return;
-
-    setState(() {
-      _downloadingAttachmentIds.add(attachment.id);
-    });
-
-    final progressController = StreamController<double>.broadcast();
-    showDownloadProgressDialog(context, attachment.fileName, progressController.stream);
-
-    try {
-      final bytes = await uploadService.downloadFile(
-        attachment.fileUrl,
-        onProgress: (received, total) {
-          if (total > 0) {
-            progressController.add(received / total);
-          }
-        },
-      );
-
-      if (mounted) Navigator.pop(context); // закрываем диалог
-
-      if (mounted) {
-        final filePath = await FileSaveHelper.saveFile(
-          context: context,
-          bytes: bytes,
-          fileName: attachment.fileName,
-        );
-        final result = await OpenFile.open(filePath);
-        if (result.type != ResultType.done && mounted) {
-          _showSnackBar('Файл сохранен: $filePath');
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        try { Navigator.pop(context); } catch (_) {}
-        _showSnackBar('Ошибка скачивания файла: $e');
-      }
-    } finally {
-      progressController.close();
-      if (mounted) {
-        setState(() {
-          _downloadingAttachmentIds.remove(attachment.id);
-        });
-      }
+    final taskKey = 'reclamation_${attachment.id}';
+    if (DownloadManager.instance.isKeyActive(taskKey)) {
+      DownloadManager.instance.expand();
+      return;
     }
+
+    await DownloadManager.instance.startDownload(
+      context: context,
+      docId: attachment.id,
+      taskKey: taskKey,
+      fileName: attachment.fileName,
+      downloadAction: (cancelToken, onProgress) {
+        return uploadService.downloadFile(
+          attachment.fileUrl,
+          cancelToken: cancelToken,
+          onProgress: onProgress,
+        );
+      },
+    );
   }
 
   void _showSnackBar(String text) {
@@ -937,94 +908,112 @@ class _ReclamationDetailScreenState extends State<ReclamationDetailScreen> {
     return _buildCard(
       title: 'Вложения (${detail.attachments.length})',
       icon: Icons.attach_file,
-      child: Column(
-        children: detail.attachments.map((att) {
-          final isDownloading = _downloadingAttachmentIds.contains(att.id);
+      child: ValueListenableBuilder<List<DownloadTask>>(
+        valueListenable: DownloadManager.instance.tasksNotifier,
+        builder: (context, _, __) {
+          return Column(
+            children: detail.attachments.map((att) {
+              final taskKey = 'reclamation_${att.id}';
+              final isDownloading =
+                  DownloadManager.instance.isKeyDownloading(taskKey);
+              final isQueued = DownloadManager.instance.isKeyQueued(taskKey);
 
-          return InkWell(
-            onTap: () => _openAttachment(att),
-            borderRadius: BorderRadius.circular(12),
-            child: Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surfaceContainerLow,
+              return InkWell(
+                onTap: () => _openAttachment(att),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.3),
-                ),
-              ),
-              child: Row(
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: SizedBox(
-                      width: 48,
-                      height: 48,
-                      child: att.isImage
-                          ? AuthImage(
-                              url: att.fileUrl,
-                              fit: BoxFit.cover,
-                            )
-                          : Container(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .primary
-                                  .withValues(alpha: 0.1),
-                              child: Icon(
-                                att.fileName.toLowerCase().endsWith('.pdf')
-                                    ? Icons.picture_as_pdf
-                                    : Icons.insert_drive_file,
-                                color: Theme.of(context).colorScheme.primary,
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .outline
+                          .withValues(alpha: 0.3),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: SizedBox(
+                          width: 48,
+                          height: 48,
+                          child: att.isImage
+                              ? AuthImage(
+                                  url: att.fileUrl,
+                                  fit: BoxFit.cover,
+                                )
+                              : Container(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .primary
+                                      .withValues(alpha: 0.1),
+                                  child: Icon(
+                                    att.fileName.toLowerCase().endsWith('.pdf')
+                                        ? Icons.picture_as_pdf
+                                        : Icons.insert_drive_file,
+                                    color:
+                                        Theme.of(context).colorScheme.primary,
+                                  ),
+                                ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              att.fileName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 13,
                               ),
                             ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          att.fileName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 13,
-                          ),
+                            const SizedBox(height: 2),
+                            Text(
+                              att.fileSizeFormatted,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          att.fileSizeFormatted,
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant,
-                          ),
+                      ),
+                      if (isDownloading)
+                        const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      else if (isQueued)
+                        Icon(
+                          Icons.hourglass_top_rounded,
+                          size: 20,
+                          color: Theme.of(context).colorScheme.primary,
+                        )
+                      else
+                        Icon(
+                          att.isImage
+                              ? Icons.visibility_outlined
+                              : Icons.download_outlined,
+                          color: Theme.of(context).colorScheme.primary,
                         ),
-                      ],
-                    ),
+                    ],
                   ),
-                  if (isDownloading)
-                    const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  else
-                    Icon(
-                      att.isImage
-                          ? Icons.visibility_outlined
-                          : Icons.download_outlined,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                ],
-              ),
-            ),
+                ),
+              );
+            }).toList(),
           );
-        }).toList(),
+        },
       ),
     );
   }

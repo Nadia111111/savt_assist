@@ -1,9 +1,8 @@
-import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
-import '../theme/app_colors.dart';
+import '../services/download_manager.dart';
 import '../services/file_save_helper.dart';
 import '../services/api_client.dart';
 import '../widgets/auth_image.dart';
@@ -11,7 +10,6 @@ import '../widgets/web_html_image.dart';
 import 'image_editor_screen.dart';
 import '../main.dart';
 import '../utils/app_notifications.dart';
-import '../utils/download_helper.dart';
 
 class FullscreenImageViewer extends StatefulWidget {
   static bool skipHeroAnimation = false;
@@ -246,8 +244,6 @@ class _FullscreenImageViewerState extends State<FullscreenImageViewer> with Sing
 
   Future<void> _downloadImage() async {
     setState(() => _isDownloading = true);
-    final progressController = StreamController<double>();
-    bool showProgress = false;
 
     try {
       Uint8List? bytes;
@@ -258,84 +254,70 @@ class _FullscreenImageViewerState extends State<FullscreenImageViewer> with Sing
           bytes = await File(widget.localPath!).readAsBytes();
         } catch (_) {}
       } else if (widget.imageUrl != null) {
-        final cached = AuthImage.getCachedBytes(widget.imageUrl!);
-        if (cached != null) {
-          bytes = cached;
-        } else {
-          showProgress = true;
-          showDownloadProgressDialog(
-              context, widget.fileName, progressController.stream);
-          try {
-            final downloadedBytes = await uploadService.downloadFile(
-              widget.imageUrl!,
-              onProgress: (sent, total) {
-                if (total > 0) {
-                  progressController.add(sent / total);
-                }
-              },
-            );
-            bytes = Uint8List.fromList(downloadedBytes);
-            AuthImage.cacheBytes(widget.imageUrl!, bytes);
-          } catch (downloadErr) {
-            debugPrint('Failed to download image bytes: $downloadErr');
-            if (kIsWeb) {
-              if (showProgress && mounted) {
-                Navigator.pop(context);
-                showProgress = false;
-              }
-              final fullUrl = widget.imageUrl!.startsWith('http')
-                  ? widget.imageUrl!
-                  : '${ApiClient.baseUrl}${widget.imageUrl!.startsWith('/') ? '' : '/'}${widget.imageUrl!}';
-              await FileSaveHelper.saveUrl(
-                context: context,
-                url: fullUrl,
-                fileName: widget.fileName,
-              );
-              return;
-            } else {
-              rethrow;
-            }
-          }
-        }
+        bytes = AuthImage.getCachedBytes(widget.imageUrl!);
       }
 
-      if (showProgress && mounted) {
-        Navigator.pop(context); // Close progress dialog
-        showProgress = false;
+      if (bytes != null) {
+        if (!mounted) return;
+        await FileSaveHelper.saveFile(
+          context: context,
+          bytes: bytes,
+          fileName: widget.fileName,
+        );
+        return;
       }
 
-      if (bytes == null) {
-        if (kIsWeb && widget.imageUrl != null) {
-          final fullUrl = widget.imageUrl!.startsWith('http')
-              ? widget.imageUrl!
-              : '${ApiClient.baseUrl}${widget.imageUrl!.startsWith('/') ? '' : '/'}${widget.imageUrl!}';
-          await FileSaveHelper.saveUrl(
-            context: context,
-            url: fullUrl,
-            fileName: widget.fileName,
-          );
-          return;
-        }
+      if (widget.imageUrl == null) {
         throw Exception('Не удалось загрузить данные изображения');
       }
 
+      final imageUrl = widget.imageUrl!;
+      final taskKey = 'img_${imageUrl}_${widget.fileName}';
       if (!mounted) return;
-      await FileSaveHelper.saveFile(
+      if (DownloadManager.instance.isKeyActive(taskKey)) {
+        DownloadManager.instance.expand();
+        return;
+      }
+
+      await DownloadManager.instance.startDownload(
         context: context,
-        bytes: bytes,
+        taskKey: taskKey,
         fileName: widget.fileName,
+        downloadAction: (cancelToken, onProgress) async {
+          try {
+            final downloadedBytes = await uploadService.downloadFile(
+              imageUrl,
+              cancelToken: cancelToken,
+              onProgress: onProgress,
+            );
+            AuthImage.cacheBytes(
+              imageUrl,
+              Uint8List.fromList(downloadedBytes),
+            );
+            return downloadedBytes;
+          } catch (downloadErr) {
+            if (kIsWeb) {
+              final fullUrl = imageUrl.startsWith('http')
+                  ? imageUrl
+                  : '${ApiClient.baseUrl}${imageUrl.startsWith('/') ? '' : '/'}$imageUrl';
+              if (mounted) {
+                await FileSaveHelper.saveUrl(
+                  context: context,
+                  url: fullUrl,
+                  fileName: widget.fileName,
+                );
+              }
+              return <int>[];
+            }
+            rethrow;
+          }
+        },
       );
     } catch (e) {
-      if (showProgress && mounted) {
-        try {
-          Navigator.pop(context);
-        } catch (_) {}
-      }
       if (mounted) {
         AppNotifications.show(context, 'Ошибка скачивания: $e');
       }
     } finally {
-      progressController.close();
       if (mounted) setState(() => _isDownloading = false);
     }
   }

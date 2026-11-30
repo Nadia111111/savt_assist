@@ -1,12 +1,11 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:open_file/open_file.dart';
 import '../theme/app_spacing.dart';
 import '../services/cabinet_service.dart';
+import '../services/download_manager.dart';
 import '../services/file_save_helper.dart';
 import '../utils/app_notifications.dart';
-import '../utils/download_helper.dart';
 import '../widgets/gradient_scaffold.dart';
 import '../widgets/skeletons.dart';
 import '../widgets/document_action_button.dart';
@@ -28,7 +27,6 @@ class _AllDocumentsScreenState extends State<AllDocumentsScreen> {
   final Set<String> _downloadedFileNames = {};
   
   bool _isLoading = true;
-  bool _downloadingDoc = false;
 
   int? _selectedCabinetId;
   String _selectedDocType = 'all';
@@ -125,9 +123,13 @@ class _AllDocumentsScreenState extends State<AllDocumentsScreen> {
   }
 
   Future<void> _downloadDocument(Map<String, dynamic> doc) async {
-    final docId = doc['id'];
+    final rawId = doc['id'];
+    final docId = rawId is num
+        ? rawId.toInt()
+        : (int.tryParse(rawId?.toString() ?? '') ?? 0);
     final fileUrl = doc['file_url'] ?? doc['url'];
-    final fileName = FileSaveHelper.ensureExtension(doc['title'] ?? 'document', fileUrl);
+    final fileName =
+        FileSaveHelper.ensureExtension(doc['title'] ?? 'document', fileUrl);
 
     if (doc['has_access'] == false) {
       _showError('Нет доступа. Запросите разрешение у администратора.');
@@ -146,62 +148,27 @@ class _AllDocumentsScreenState extends State<AllDocumentsScreen> {
     }
 
     if (!mounted) return;
-    if (_downloadingDoc) return;
+    if (DownloadManager.instance.isDocDownloading(docId)) return;
 
-    setState(() {
-      _downloadingDoc = true;
-    });
-
-    final progressController = StreamController<double>.broadcast();
-
-    // Показываем единый диалог с анимированным прогрессом
-    showDownloadProgressDialog(context, fileName, progressController.stream);
-
-    try {
-      final bytes = await _cabinetService.downloadDocumentWithProgress(
-        docId,
-        onProgress: (received, total) {
-          if (total > 0) {
-            progressController.add(received / total);
-          }
-        },
-      );
-
-      // Закрываем диалог прогресса
-      if (!mounted) return;
-      Navigator.pop(context);
-
-      final savePath = await FileSaveHelper.saveFile(
-        context: context,
-        bytes: bytes,
-        fileName: fileName,
-      );
-
-      if (mounted) {
-        setState(() {
-          _downloadingDoc = false;
-          _downloadedFileNames.add(fileName);
-        });
-      }
-
-      // On web, browser handles download automatically, no need to open
-      if (!kIsWeb) {
-        final result = await OpenFile.open(savePath);
-        if (result.type != ResultType.done && mounted) {
-          _showError('Не удалось открыть файл: ${result.message}');
+    await DownloadManager.instance.startDownload(
+      context: context,
+      docId: docId,
+      fileName: fileName,
+      downloadAction: (cancelToken, onProgress) {
+        return _cabinetService.downloadDocumentWithProgress(
+          docId,
+          cancelToken: cancelToken,
+          onProgress: onProgress,
+        );
+      },
+      onCompleted: (savePath) async {
+        if (mounted && !kIsWeb) {
+          setState(() {
+            _downloadedFileNames.add(fileName);
+          });
         }
-      }
-    } catch (e) {
-      if (mounted) {
-        try {
-          Navigator.pop(context);
-        } catch (_) {}
-      }
-      setState(() => _downloadingDoc = false);
-      _showError('Ошибка загрузки: $e');
-    } finally {
-      progressController.close();
-    }
+      },
+    );
   }
 
   Future<void> _requestDocumentAccess(Map<String, dynamic> doc) async {
@@ -395,48 +362,72 @@ class _AllDocumentsScreenState extends State<AllDocumentsScreen> {
     final fileUrl = doc['file_url'] ?? doc['url'];
     final fileName = FileSaveHelper.ensureExtension(doc['title'] ?? 'document', fileUrl);
     final isDownloaded = _downloadedFileNames.contains(fileName);
-    final docId = doc['id'] ?? 0;
-    final isDownloading = DownloadManager.instance.isDocDownloading(docId);
-    final isQueued = DownloadManager.instance.isDocQueued(docId);
+    final rawDocId = doc['id'];
+    final docId = rawDocId is num
+        ? rawDocId.toInt()
+        : (int.tryParse(rawDocId?.toString() ?? '') ?? 0);
 
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: ListTile(
-        onTap: hasAccess
-            ? () => isDownloaded
-                ? _openDownloadedDocument(fileName)
-                : _downloadDocument(doc)
-            : null,
-        leading: Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            color: theme.colorScheme.primary.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(12),
+    return ValueListenableBuilder<List<DownloadTask>>(
+      valueListenable: DownloadManager.instance.tasksNotifier,
+      builder: (context, _, __) {
+        final isDownloading = DownloadManager.instance.isDocDownloading(docId);
+        final isQueued = DownloadManager.instance.isDocQueued(docId);
+        final currentTask = DownloadManager.instance.currentTaskNotifier.value;
+        final taskProgress = (isDownloading &&
+                currentTask != null &&
+                currentTask.taskKey == 'doc_$docId')
+            ? currentTask.progress
+            : null;
+
+        return Card(
+          margin: const EdgeInsets.only(bottom: 12),
+          child: ListTile(
+            onTap: hasAccess
+                ? () {
+                    if (isDownloaded && !kIsWeb) {
+                      _openDownloadedDocument(fileName);
+                    } else if (isDownloading || isQueued) {
+                      DownloadManager.instance.expand();
+                    } else {
+                      _downloadDocument(doc);
+                    }
+                  }
+                : null,
+            leading: Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: theme.colorScheme.primary.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(icon, color: theme.colorScheme.primary),
+            ),
+            title: Text(doc['title'] ?? 'Документ',
+                style: const TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('ШУ: ${doc['cabinet_name']}'),
+                if (doc['file_size_bytes'] != null)
+                  Text('${(doc['file_size_bytes'] / 1024).round()} KB',
+                      style: const TextStyle(fontSize: 11)),
+              ],
+            ),
+            trailing: DocumentActionButton(
+              hasAccess: hasAccess,
+              isDownloaded: isDownloaded && !kIsWeb,
+              isDownloading: isDownloading,
+              isQueued: isQueued,
+              progress: taskProgress,
+              accessRequested: accessRequested,
+              onDownload: () => _downloadDocument(doc),
+              onOpen: () => _openDownloadedDocument(fileName),
+              onRequestAccess: () => _requestDocumentAccess(doc),
+              onShowQueue: () => DownloadManager.instance.expand(),
+            ),
           ),
-          child: Icon(icon, color: theme.colorScheme.primary),
-        ),
-        title: Text(doc['title'] ?? 'Документ', style: const TextStyle(fontWeight: FontWeight.w600)),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('ШУ: ${doc['cabinet_name']}'),
-            if (doc['file_size_bytes'] != null)
-              Text('${(doc['file_size_bytes'] / 1024).round()} KB', style: const TextStyle(fontSize: 11)),
-          ],
-        ),
-        trailing: DocumentActionButton(
-          hasAccess: hasAccess,
-          isDownloaded: isDownloaded && !kIsWeb,
-          isDownloading: isDownloading,
-          isQueued: isQueued,
-          accessRequested: accessRequested,
-          onDownload: () => _downloadDocument(doc),
-          onOpen: () => _openDownloadedDocument(fileName),
-          onRequestAccess: () => _requestDocumentAccess(doc),
-          onShowQueue: () => DownloadManager.instance.expand(),
-        ),
-      ),
+        );
+      },
     );
   }
 }
