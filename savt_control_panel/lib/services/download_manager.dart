@@ -398,6 +398,37 @@ class DownloadOverlayWidget extends StatelessWidget {
     return ValueListenableBuilder<List<DownloadTask>>(
       valueListenable: DownloadManager.instance.tasksNotifier,
       builder: (context, tasks, _) {
+        final hasActiveTasks = tasks.any((t) =>
+            t.status == DownloadStatus.queued ||
+            t.status == DownloadStatus.downloading);
+
+        if (!hasActiveTasks) {
+          return const SizedBox.shrink();
+        }
+
+        // Overlay оборачивает динамическое содержимое целиком, чтобы
+        // переключение между модальным окном и мини-окном и обновления очереди
+        // перерисовывались внутри активной OverlayEntry.
+        return Overlay(
+          initialEntries: [
+            OverlayEntry(
+              builder: (_) => const _DownloadOverlayContent(),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _DownloadOverlayContent extends StatelessWidget {
+  const _DownloadOverlayContent();
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<List<DownloadTask>>(
+      valueListenable: DownloadManager.instance.tasksNotifier,
+      builder: (context, tasks, _) {
         final activeTasks = tasks
             .where((t) =>
                 t.status == DownloadStatus.queued ||
@@ -411,15 +442,14 @@ class DownloadOverlayWidget extends StatelessWidget {
         return ValueListenableBuilder<bool>(
           valueListenable: DownloadManager.instance.isMinimizedNotifier,
           builder: (context, isMinimized, _) {
-            return Overlay(
-              initialEntries: [
-                OverlayEntry(
-                  builder: (_) => isMinimized
-                      ? DownloadMiniWindowWidget(tasks: activeTasks)
-                      : DownloadExpandedModalWidget(tasks: activeTasks),
-                ),
-              ],
-            );
+            if (isMinimized) {
+              return Stack(
+                children: [
+                  DownloadMiniWindowWidget(tasks: activeTasks),
+                ],
+              );
+            }
+            return DownloadExpandedModalWidget(tasks: activeTasks);
           },
         );
       },

@@ -509,4 +509,105 @@ void main() {
     pendingDownloadCompleter!.complete();
     await tester.pump();
   });
+
+  testWidgets(
+      'DownloadOverlayWidget minimizes to mini window, allows background taps, expands back, and updates queue',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    pendingDownloadCompleter = Completer<void>();
+    int backgroundTaps = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: ControlPanelApp.navigatorKey,
+        builder: (context, child) => DownloadOverlayWrapper(child: child!),
+        home: Scaffold(
+          body: Center(
+            child: ElevatedButton(
+              onPressed: () => backgroundTaps++,
+              child: const Text('Background Action'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    unawaited(
+      DownloadManager.instance.startDownload(
+        context: tester.element(find.text('Background Action')),
+        docId: 101,
+        fileName: 'first_file.pdf',
+        downloadAction: (cancelToken, onProgress) async {
+          await pendingDownloadCompleter!.future;
+          return <int>[1, 2, 3];
+        },
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.byType(DownloadExpandedModalWidget), findsOneWidget);
+    expect(find.byType(DownloadMiniWindowWidget), findsNothing);
+    expect(find.text('Загрузка файлов'), findsOneWidget);
+
+    // Tap minimize arrow button
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.byType(DownloadExpandedModalWidget), findsNothing);
+    expect(find.byType(DownloadMiniWindowWidget), findsOneWidget);
+
+    // Underlying UI must remain clickable when minimized
+    await tester.tap(find.text('Background Action'));
+    await tester.pump();
+    expect(backgroundTaps, 1);
+
+    // Queue a second file while minimized -> mini window updates queue count
+    unawaited(
+      DownloadManager.instance.startDownload(
+        context: tester.element(find.text('Background Action')),
+        docId: 102,
+        fileName: 'second_file.pdf',
+        downloadAction: (cancelToken, onProgress) async {
+          await pendingDownloadCompleter!.future;
+          return <int>[1, 2, 3];
+        },
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('+1 в очереди'), findsOneWidget);
+
+    // Expand back to modal
+    await tester.tap(find.byIcon(Icons.open_in_full_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.byType(DownloadExpandedModalWidget), findsOneWidget);
+    expect(find.byType(DownloadMiniWindowWidget), findsNothing);
+    expect(find.text('Всего в очереди: 2'), findsOneWidget);
+
+    // Tapping darkened backdrop also minimizes again
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(DownloadMiniWindowWidget), findsOneWidget);
+    expect(find.byType(DownloadExpandedModalWidget), findsNothing);
+
+    DownloadManager.instance.cancelAll();
+    pendingDownloadCompleter!.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+  });
 }
