@@ -808,7 +808,7 @@ class CabinetService {
         if (data['status'] == 404 || data['status'] == 'not_found' || data['error'] == 'Endpoint not found') {
           return {
             'status': 'not_found',
-            'message': data['message'] ?? data['detail'] ?? 'Шкаф управления с таким кодом не найден.',
+            'message': data['message'] ?? data['detail'] ?? 'ШУ с таким кодом не найден',
           };
         }
         return data;
@@ -817,11 +817,9 @@ class CabinetService {
     } on DioException catch (e) {
       print('🔴 [CabinetService] DioException в addCabinetByQr: status=${e.response?.statusCode}, data=${e.response?.data}, message=${e.message}');
       if (e.response?.statusCode == 404) {
-        final msg = _extractErrorMessage(e.response?.data, 'Шкаф управления с таким кодом не найден.');
-        return {'status': 'not_found', 'message': msg};
+        return {'status': 'not_found', 'message': 'ШУ с таким кодом не найден'};
       } else if (e.response?.statusCode == 409) {
-        final msg = _extractErrorMessage(e.response?.data, 'Шкаф управления уже добавлен в ваш список.');
-        return {'status': 'conflict', 'message': msg};
+        return {'status': 'conflict', 'message': 'Этот ШУ уже есть в вашем списке'};
       }
       final statusCode = e.response?.statusCode;
       final serverMsg = _extractErrorMessage(e.response?.data, null);

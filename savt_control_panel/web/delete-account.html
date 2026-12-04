@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Удаление аккаунта — SAVT Assist</title>
+  <style>
+    :root {
+      --primary: #054582;
+      --danger: #b91c1c;
+      --bg: #f6f8fb;
+      --card: #ffffff;
+      --text: #1f2937;
+      --muted: #6b7280;
+      --border: #e5e7eb;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px 48px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    .container {
+      max-width: 760px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 32px 28px;
+      box-shadow: 0 4px 16px rgba(5, 69, 130, 0.06);
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 25px;
+      color: var(--primary);
+    }
+    .subtitle {
+      margin: 0 0 24px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    h2 {
+      margin: 26px 0 10px;
+      font-size: 18px;
+      color: var(--primary);
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 6px;
+    }
+    p, li {
+      font-size: 15px;
+      margin: 8px 0;
+    }
+    ol, ul {
+      padding-left: 22px;
+      margin: 8px 0 12px;
+    }
+    a {
+      color: var(--primary);
+      text-decoration: none;
+    }
+    a:hover { text-decoration: underline; }
+    .warn {
+      background: #fef2f2;
+      border-left: 4px solid var(--danger);
+      padding: 12px 16px;
+      border-radius: 6px;
+      margin: 14px 0;
+    }
+    .info {
+      background: #f0f5fb;
+      border-left: 4px solid var(--primary);
+      padding: 12px 16px;
+      border-radius: 6px;
+      margin: 14px 0;
+    }
+    @media (max-width: 600px) {
+      .container { padding: 20px 16px; }
+      h1 { font-size: 21px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <h1>Удаление аккаунта и данных в SAVT Assist</h1>
+    <p class="subtitle">Разработчик: ООО «Системная автоматизация» (<a href="https://savt.by">savt.by</a>)</p>
+
+    <p>Вы можете удалить свою учетную запись в мобильном приложении <strong>SAVT Assist</strong> самостоятельно прямо в приложении или направить запрос через службу поддержки, если приложение уже удалено с устройства.</p>
+
+    <h2>Способ 1. Удаление в приложении SAVT Assist (мгновенно)</h2>
+    <ol>
+      <li>Откройте приложение <strong>SAVT Assist</strong> и войдите в свой аккаунт.</li>
+      <li>Перейдите во вкладку <strong>Профиль</strong>.</li>
+      <li>Выберите пункт <strong>Удалить аккаунт</strong>.</li>
+      <li>Введите действующий пароль от учетной записи и подтвердите действие.</li>
+    </ol>
+
+    <h2>Способ 2. Запрос на удаление без приложения</h2>
+    <div class="info">
+      <p>Если у вас больше нет доступа к приложению, направьте письмо на электронный адрес <a href="mailto:savt@savt.by?subject=%D0%A3%D0%B4%D0%B0%D0%BB%D0%B5%D0%BD%D0%B8%D0%B5%20%D0%B0%D0%BA%D0%BA%D0%B0%D1%83%D0%BD%D1%82%D0%B0%20SAVT%20Assist">savt@savt.by</a>:</p>
+      <ul>
+        <li><strong>Тема письма:</strong> Удаление аккаунта SAVT Assist</li>
+        <li><strong>В тексте укажите:</strong> номер телефона (логин), привязанный к вашей учетной записи, и ФИО для подтверждения.</li>
+      </ul>
+      <p>Запрос рассматривается и выполняется в срок до 3 рабочих дней (но не более 15 календарных дней в соответствии с законодательством Республики Беларусь).</p>
+    </div>
+
+    <h2>Какие данные удаляются и что может сохраняться</h2>
+    <div class="warn">
+      <strong>Внимание:</strong> удаление учетной записи необратимо — восстановить удаленный аккаунт и историю переписки невозможно.
+    </div>
+    <ul>
+      <li><strong>Удаляются безвозвратно:</strong> профиль пользователя (ФИО, номер телефона, организация, токен уведомлений), привязка к шкафам управления (ШУ) и проектам, чаты, вложения, документы и заявки пользователя в системе приложения.</li>
+      <li><strong>Могут сохраняться:</strong> сведения, подлежащие обязательному хранению в соответствии с законодательством Республики Беларусь (например, бухгалтерские, договорные или гарантийные документы по оформленным официальным рекламациям и сделкам, переданным в корпоративную учетную систему), а также обезличенные технические журналы сервера (удаляются/ротируются автоматически).</li>
+    </ul>
+
+    <p style="margin-top: 24px;">
+      Подробнее об обработке данных: <a href="./privacy.html">Политика конфиденциальности SAVT Assist</a>.
+    </p>
+  </main>
+</body>
+</html>

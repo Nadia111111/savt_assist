@@ -123,6 +123,10 @@ class MainNavigationContainerState extends State<MainNavigationContainer>
     _chatsKey.currentState?.loadChats();
   }
 
+  void refreshShuList() {
+    _shuListKey.currentState?.refreshCabinets();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(

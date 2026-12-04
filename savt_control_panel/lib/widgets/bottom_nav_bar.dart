@@ -747,7 +747,10 @@ class AppBottomNavBar extends StatelessWidget {
       });
     }
     AppNavState.instance.setScannerActive(true);
-    await nav?.pushNamed('/qr-scanner');
+    final result = await nav?.pushNamed('/qr-scanner');
+    if (result == true) {
+      MainNavigationContainer.globalKey.currentState?.refreshShuList();
+    }
   }
 
   @override

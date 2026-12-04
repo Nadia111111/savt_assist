@@ -128,22 +128,28 @@ class ApiClient {
           }
         }
 
-        debugPrint('🔵 [API] ${options.method} ${options.uri}');
-        if (options.data != null) {
-          debugPrint('📦 [API] Data: ${options.data}');
+        if (kDebugMode) {
+          debugPrint('🔵 [API] ${options.method} ${options.uri}');
+          if (options.data != null) {
+            debugPrint('📦 [API] Data: ${options.data}');
+          }
         }
 
         return handler.next(options);
       },
       onResponse: (response, handler) {
-        debugPrint('🟢 [API] ${response.statusCode} ${response.requestOptions.uri}');
+        if (kDebugMode) {
+          debugPrint('🟢 [API] ${response.statusCode} ${response.requestOptions.uri}');
+        }
         return handler.next(response);
       },
       onError: (error, handler) async {
-        debugPrint('🔴 [API] Error: ${error.type} - ${error.message}');
-        if (error.response != null) {
-          debugPrint('🔴 [API] Status: ${error.response?.statusCode}');
-          debugPrint('🔴 [API] Data: ${error.response?.data}');
+        if (kDebugMode) {
+          debugPrint('🔴 [API] Error: ${error.type} - ${error.message}');
+          if (error.response != null) {
+            debugPrint('🔴 [API] Status: ${error.response?.statusCode}');
+            debugPrint('🔴 [API] Data: ${error.response?.data}');
+          }
         }
 
         if (error.response?.statusCode == 404) {

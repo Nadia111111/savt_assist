@@ -20,7 +20,7 @@
         android:label="SAVT Assist"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
-        android:usesCleartextTraffic="true"
+        android:usesCleartextTraffic="false"
         android:largeHeap="true"
         android:allowBackup="false">
         

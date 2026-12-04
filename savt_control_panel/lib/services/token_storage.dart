@@ -27,21 +27,29 @@ class TokenStorage {
       _memoryRefreshToken = refresh;
       _isGuestMode = false;
 
-      // 1. Write to secure storage
-      try {
-        await _secureStorage.write(key: _accessKey, value: access);
-        await _secureStorage.write(key: _refreshKey, value: refresh);
-      } catch (ex) {
-        debugPrint('⚠️ Secure storage write error: $ex');
+      bool savedToSecure = false;
+      if (!kIsWeb) {
+        try {
+          await _secureStorage.write(key: _accessKey, value: access);
+          await _secureStorage.write(key: _refreshKey, value: refresh);
+          savedToSecure = true;
+        } catch (ex) {
+          debugPrint('⚠️ Secure storage write error: $ex');
+        }
       }
 
-      // 2. Also persist to SharedPreferences as a reliable fallback against Android Keystore issues
+      // Remove legacy plaintext tokens once secure storage succeeds; use SharedPreferences only on Web or as fallback
       try {
         final prefs = await SharedPreferences.getInstance();
-        await prefs.setString(_accessKey, access);
-        await prefs.setString(_refreshKey, refresh);
+        if (savedToSecure) {
+          await prefs.remove(_accessKey);
+          await prefs.remove(_refreshKey);
+        } else {
+          await prefs.setString(_accessKey, access);
+          await prefs.setString(_refreshKey, refresh);
+        }
       } catch (ex) {
-        debugPrint('⚠️ SharedPreferences write error: $ex');
+        debugPrint('⚠️ SharedPreferences sync error: $ex');
       }
 
       debugPrint('✅ Tokens saved successfully');
@@ -65,22 +73,38 @@ class TokenStorage {
     debugPrint('✅ Guest token cleared');
   }
 
-  Future<String?> getAccessToken() async {
-    if (_memoryAccessToken != null && _memoryAccessToken!.isNotEmpty) {
-      return _memoryAccessToken;
-    }
+  Future<String?> _readToken(String key) async {
     String? token;
-    try {
-      token = await _secureStorage.read(key: _accessKey);
-    } catch (e) {
-      debugPrint('❌ TokenStorage read access error: $e');
+    if (!kIsWeb) {
+      try {
+        token = await _secureStorage.read(key: key);
+      } catch (e) {
+        debugPrint('❌ TokenStorage read $key error: $e');
+      }
     }
     if (token == null || token.isEmpty) {
       try {
         final prefs = await SharedPreferences.getInstance();
-        token = prefs.getString(_accessKey);
+        final legacyToken = prefs.getString(key);
+        if (legacyToken != null && legacyToken.isNotEmpty) {
+          token = legacyToken;
+          if (!kIsWeb) {
+            try {
+              await _secureStorage.write(key: key, value: legacyToken);
+              await prefs.remove(key);
+            } catch (_) {}
+          }
+        }
       } catch (_) {}
     }
+    return token;
+  }
+
+  Future<String?> getAccessToken() async {
+    if (_memoryAccessToken != null && _memoryAccessToken!.isNotEmpty) {
+      return _memoryAccessToken;
+    }
+    final token = await _readToken(_accessKey);
     if (token != null && token.isNotEmpty) {
       _memoryAccessToken = token;
     }
@@ -91,18 +115,7 @@ class TokenStorage {
     if (_memoryRefreshToken != null && _memoryRefreshToken!.isNotEmpty) {
       return _memoryRefreshToken;
     }
-    String? token;
-    try {
-      token = await _secureStorage.read(key: _refreshKey);
-    } catch (e) {
-      debugPrint('❌ TokenStorage read refresh error: $e');
-    }
-    if (token == null || token.isEmpty) {
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        token = prefs.getString(_refreshKey);
-      } catch (_) {}
-    }
+    final token = await _readToken(_refreshKey);
     if (token != null && token.isNotEmpty) {
       _memoryRefreshToken = token;
     }

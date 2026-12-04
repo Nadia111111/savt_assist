@@ -1,11 +1,11 @@
 {
-    "name": "savt_control_panel",
-    "short_name": "savt_control_panel",
+    "name": "SAVT Assist",
+    "short_name": "SAVT Assist",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#054582",
+    "theme_color": "#054582",
+    "description": "Мобильное приложение SAVT Assist для мониторинга и обслуживания шкафов управления (ШУ), работы с документацией и сервисной поддержки.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

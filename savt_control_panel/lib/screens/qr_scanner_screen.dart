@@ -8,9 +8,43 @@ import '../utils/app_notifications.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../widgets/gradient_scaffold.dart';
 import '../widgets/responsive_layout.dart';
+import 'navigation_container.dart';
 import '../main.dart';
 
 enum ScannerTarget { project, cabinet }
+
+/// Проверяет, является ли строка HTTPS-ссылкой на папку Google Drive
+/// вида `https://drive.google.com/drive/folders/{id}` (с любыми query-параметрами).
+bool isGoogleDriveFolderQr(String rawData) {
+  final uri = Uri.tryParse(rawData.trim());
+  if (uri == null) return false;
+  if (uri.scheme.toLowerCase() != 'https') return false;
+  if (uri.host.toLowerCase() != 'drive.google.com') return false;
+  final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+  return segments.length >= 3 &&
+      segments[0].toLowerCase() == 'drive' &&
+      segments[1].toLowerCase() == 'folders' &&
+      segments[2].isNotEmpty;
+}
+
+/// Определяет тип сущности (проект или ШУ) по содержимому QR-кода.
+ScannerTarget? inferScannerTargetFromQr(String qrData) {
+  if (isGoogleDriveFolderQr(qrData)) {
+    return ScannerTarget.cabinet;
+  }
+  final lower = qrData.trim().toLowerCase();
+  if (lower.contains('/add/cabinet/') ||
+      lower.contains('/cabinet/') ||
+      lower.startsWith('savt://cabinet')) {
+    return ScannerTarget.cabinet;
+  }
+  if (lower.contains('/add/project/') ||
+      lower.contains('/project/') ||
+      lower.startsWith('savt://project')) {
+    return ScannerTarget.project;
+  }
+  return null;
+}
 
 class QRScannerScreen extends StatefulWidget {
   final ScannerTarget initialTarget;
@@ -105,19 +139,11 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
   }
 
   Future<void> _processQrCode(String qrData) async {
+    final trimmedQrData = qrData.trim();
 
-    // Автоопределение цели по URL/строке
-    final lower = qrData.toLowerCase();
-    ScannerTarget effectiveTarget = _target;
-    if (lower.contains('/add/cabinet/') ||
-        lower.contains('/cabinet/') ||
-        lower.startsWith('savt://cabinet')) {
-      effectiveTarget = ScannerTarget.cabinet;
-    } else if (lower.contains('/add/project/') ||
-        lower.contains('/project/') ||
-        lower.startsWith('savt://project')) {
-      effectiveTarget = ScannerTarget.project;
-    }
+    // Автоопределение цели по URL/строке (включая старые наклейки Google Drive)
+    final ScannerTarget effectiveTarget =
+        inferScannerTargetFromQr(trimmedQrData) ?? _target;
 
     if (mounted && effectiveTarget != _target) {
       setState(() {
@@ -130,10 +156,11 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
     try {
       if (effectiveTarget == ScannerTarget.project) {
         // Добавление проекта
-        final result = await cabinetService.addProjectByQr(qrData);
+        final result = await cabinetService.addProjectByQr(trimmedQrData);
         final isLinked = result['status'] == 'linked';
 
         if (isLinked) {
+          MainNavigationContainer.globalKey.currentState?.refreshShuList();
           if (mounted) {
             await showDialog(
               context: context,
@@ -205,7 +232,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
         }
       } else {
         // Добавление ШУ отдельно (POST /cabinets/add-by-qr)
-        final result = await cabinetService.addCabinetByQr(qrData);
+        final result = await cabinetService.addCabinetByQr(trimmedQrData);
         final isLinked = result['status'] == 'linked' ||
             result['status'] == 'success' ||
             result['status'] == 'ok' ||
@@ -213,6 +240,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
             result['cabinet_id'] != null;
 
         if (isLinked) {
+          MainNavigationContainer.globalKey.currentState?.refreshShuList();
           if (mounted) {
             await showDialog(
               context: context,
@@ -244,7 +272,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                 title: const Icon(Icons.info_outline,
                     color: Colors.orange, size: 48),
                 content: Text(result['message'] ??
-                    'Этот шкаф управления уже добавлен в ваш список (напрямую или через проект).'),
+                    'Этот ШУ уже есть в вашем списке'),
                 actions: [
                   TextButton(
                     onPressed: () {
@@ -266,7 +294,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                 title: const Icon(Icons.error_outline,
                     color: Colors.red, size: 48),
                 content: Text(result['message'] ??
-                    'Шкаф управления с таким кодом не найден.'),
+                    'ШУ с таким кодом не найден'),
                 actions: [
                   TextButton(
                     onPressed: () {

@@ -278,7 +278,7 @@ class DeepLinkService {
             content: Text(result['message']?.toString() ??
                 (type == 'project'
                     ? 'Этот проект уже привязан к вашему аккаунту.'
-                    : 'Этот шкаф управления уже добавлен в ваш список (напрямую или через проект).')),
+                    : 'Этот ШУ уже есть в вашем списке')),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx),
@@ -296,7 +296,7 @@ class DeepLinkService {
             content: Text(result['message']?.toString() ??
                 (type == 'project'
                     ? 'Проект с таким кодом не найден.'
-                    : 'Шкаф управления с таким кодом не найден.')),
+                    : 'ШУ с таким кодом не найден')),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx),
