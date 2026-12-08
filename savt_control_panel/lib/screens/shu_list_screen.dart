@@ -11,6 +11,7 @@ import '../models/project.dart';
 import 'project_cabinets_screen.dart';
 import 'navigation_container.dart';
 import '../main.dart';
+import '../utils/warranty_helper.dart';
 import '../services/network_service.dart';
 import '../widgets/responsive_layout.dart';
 import '../widgets/draggable_floating_pill_overlay.dart';
@@ -344,7 +345,6 @@ class ShuListScreenState extends State<ShuListScreen>
           objectNumber: '',
           customName: '',
           unreadCount: 0,
-          warrantyStatus: '',
           isPinned: false,
         ),
       );
@@ -518,7 +518,7 @@ class ShuListScreenState extends State<ShuListScreen>
       currentNavIndex: 0,
       appBarTitle: _isSelectionMode
           ? 'Выбрано: ${_selectedProjectIds.length + _selectedCabinetIds.length}'
-          : 'Мои проекты',
+          : 'Мои объекты',
       showBackButton: false,
       appBarLeading: _isSelectionMode
           ? IconButton(
@@ -554,7 +554,6 @@ class ShuListScreenState extends State<ShuListScreen>
                                     objectNumber: '',
                                     customName: '',
                                     unreadCount: 0,
-                                    warrantyStatus: '',
                                     isPinned: false,
                                   ),
                                 );
@@ -715,7 +714,7 @@ class ShuListScreenState extends State<ShuListScreen>
                                                 padding: const EdgeInsets.only(
                                                     top: 6, bottom: 8, left: 4),
                                                 child: Text(
-                                                  'Проекты',
+                                                  'Объекты',
                                                   style: Theme.of(context)
                                                       .textTheme
                                                       .titleSmall
@@ -834,8 +833,6 @@ class ShuListScreenState extends State<ShuListScreen>
 
   Widget _buildCabinetCard(Cabinet cabinet, int index) {
     final theme = Theme.of(context);
-    final statusColor = _getWarrantyColor(cabinet.warrantyStatus);
-    final statusText = _getWarrantyText(cabinet.warrantyStatus);
     final displayName =
         cabinet.customName.isNotEmpty ? cabinet.customName : cabinet.type;
     final isSelected = _selectedCabinetIds.contains(cabinet.cabinetId);
@@ -957,33 +954,6 @@ class ShuListScreenState extends State<ShuListScreen>
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: statusColor.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                            color: statusColor.withValues(alpha: 0.3),
-                            width: 1),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(_getWarrantyIcon(cabinet.warrantyStatus),
-                              size: 10, color: statusColor),
-                          const SizedBox(width: 4),
-                          Text(
-                            statusText,
-                            style: TextStyle(
-                                color: statusColor,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 10),
-                          ),
-                        ],
-                      ),
                     ),
                   ],
                 ),
@@ -1186,12 +1156,53 @@ class ShuListScreenState extends State<ShuListScreen>
                       ? matchingCount
                       : project.cabinetCount;
                   return Text(
-                    'Шкафов в проекте: $displayCount',
+                    'Шкафов в объекте: $displayCount',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant
                           .withValues(alpha: 0.7),
                       fontSize: 11,
                       fontWeight: FontWeight.w500,
+                    ),
+                  );
+                }),
+                const SizedBox(height: 6),
+                Builder(builder: (context) {
+                  final isDark = theme.brightness == Brightness.dark;
+                  final statusColor = ProjectWarrantyHelper.getStatusColor(
+                    project.warrantyStatus,
+                    isDark: isDark,
+                  );
+                  final statusText = ProjectWarrantyHelper.getStatusText(
+                    project.warrantyStatus,
+                  );
+                  final statusIcon = ProjectWarrantyHelper.getStatusIcon(
+                    project.warrantyStatus,
+                  );
+                  return Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: statusColor.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: statusColor.withValues(alpha: 0.3),
+                        width: 1,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(statusIcon, size: 11, color: statusColor),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Гарантия: $statusText',
+                          style: TextStyle(
+                            color: statusColor,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 10,
+                          ),
+                        ),
+                      ],
                     ),
                   );
                 }),
@@ -1286,45 +1297,5 @@ class ShuListScreenState extends State<ShuListScreen>
         ],
       ),
     );
-  }
-
-  Color _getWarrantyColor(String status) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    switch (status) {
-      case 'active':
-        return const Color(0xFF10B981);
-      case 'expiring_soon':
-        return const Color(0xFFF59E0B);
-      case 'expired':
-        return isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626);
-      default:
-        return Colors.grey;
-    }
-  }
-
-  String _getWarrantyText(String status) {
-    switch (status) {
-      case 'active':
-        return 'Активна';
-      case 'expiring_soon':
-        return 'Истекает';
-      case 'expired':
-        return 'Истекла';
-      default:
-        return 'Н/Д';
-    }
-  }
-
-  IconData _getWarrantyIcon(String status) {
-    switch (status) {
-      case 'active':
-        return Icons.check_circle;
-      case 'expiring_soon':
-        return Icons.warning_amber_rounded;
-      case 'expired':
-        return Icons.error_outline;
-      default:
-        return Icons.help_outline;
-    }
   }
 }

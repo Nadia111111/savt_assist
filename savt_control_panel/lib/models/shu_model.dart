@@ -5,12 +5,8 @@ class ShuModel {
   final String objectNumber;
   String customName;
   String comment;
-  final String? stationType; // <-- добавить
-  final String? purpose; // <-- добавить
-  final String warrantyStatus;
-  final int warrantyDaysRemaining;
-  final String? warrantyStart;
-  final String? warrantyEnd;
+  final String? stationType;
+  final String? purpose;
   final String moderationStatus;
   int unreadMessages;
   final DateTime addedDate;
@@ -23,10 +19,6 @@ class ShuModel {
     this.comment = '',
     this.stationType,
     this.purpose,
-    required this.warrantyStatus,
-    required this.warrantyDaysRemaining,
-    this.warrantyStart,
-    this.warrantyEnd,
     required this.moderationStatus,
     this.unreadMessages = 0,
     required this.addedDate,

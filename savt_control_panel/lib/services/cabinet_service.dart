@@ -882,6 +882,11 @@ class CabinetService {
       final response = await _apiClient.dio.get('/projects/$projectId');
       final raw = response.data;
       debugPrint('📦 [ProjectDetails] raw=$raw');
+      if (response.statusCode == 404 ||
+          (raw is Map &&
+              (raw['status'] == 404 || raw['error'] == 'Endpoint not found'))) {
+        throw 'Объект недоступен';
+      }
       if (raw is Map<String, dynamic>) {
         final cabs = raw['cabinets'];
         debugPrint(
@@ -891,6 +896,9 @@ class CabinetService {
     } on DioException catch (e) {
       debugPrint(
           '🔴 [ProjectDetails] error=${e.response?.statusCode} ${e.message}');
+      if (e.response?.statusCode == 404) {
+        throw 'Объект недоступен';
+      }
       throw _handleError(e);
     }
   }

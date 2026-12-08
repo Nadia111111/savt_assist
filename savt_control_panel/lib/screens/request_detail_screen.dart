@@ -7,6 +7,7 @@ import '../widgets/skeletons.dart';
 import '../widgets/animated_card.dart';
 import '../main.dart'; // serviceRequestService
 import '../utils/error_handler.dart';
+import '../utils/warranty_helper.dart';
 
 class RequestDetailScreen extends StatefulWidget {
   final int requestId;
@@ -239,6 +240,20 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
               ),
               const Divider(height: 24),
               _buildDetailItem('Шкаф управления', _detail!['cabinet_object_number'] ?? 'Не указан'),
+              if (ProjectWarrantyHelper.getRequestWarrantyText(
+                    ProjectWarrantyHelper.parseWarrantyBool(
+                      _detail!['is_under_warranty'],
+                    ),
+                  ) !=
+                  null)
+                _buildDetailItem(
+                  'Гарантия',
+                  ProjectWarrantyHelper.getRequestWarrantyText(
+                    ProjectWarrantyHelper.parseWarrantyBool(
+                      _detail!['is_under_warranty'],
+                    ),
+                  )!,
+                ),
               _buildDetailItem('Дата создания', _formatDateTime(_detail!['created_at'])),
               _buildDetailItem('Дата обновления', _formatDateTime(_detail!['updated_at'] ?? _detail!['created_at'])),
               const Divider(height: 24),

@@ -1,4 +1,6 @@
 // lib/models/service_request.dart
+import '../utils/warranty_helper.dart';
+
 class ServiceRequest {
   final int id;
   final int? cabinetId;
@@ -7,6 +9,7 @@ class ServiceRequest {
   final String requestType; // "repair", "maintenance", "inspection", "other"
   final String description;
   final String status; // 'open', 'in_progress', 'closed'
+  final bool? isUnderWarranty;
   final DateTime createdAt;
 
   ServiceRequest({
@@ -17,6 +20,7 @@ class ServiceRequest {
     required this.requestType,
     required this.description,
     required this.status,
+    this.isUnderWarranty,
     required this.createdAt,
   });
 
@@ -33,6 +37,9 @@ class ServiceRequest {
       requestType: json['request_type'] ?? 'other',
       description: json['description'] ?? '',
       status: json['status'] ?? 'open',
+      isUnderWarranty: ProjectWarrantyHelper.parseWarrantyBool(
+        json['is_under_warranty'] ?? json['isUnderWarranty'],
+      ),
       createdAt: DateTime.parse(json['created_at']),
     );
   }
@@ -46,6 +53,7 @@ class ServiceRequest {
       'request_type': requestType,
       'description': description,
       'status': status,
+      if (isUnderWarranty != null) 'is_under_warranty': isUnderWarranty,
       'created_at': createdAt.toIso8601String(),
     };
   }

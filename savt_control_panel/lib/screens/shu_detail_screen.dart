@@ -15,6 +15,7 @@ import '../widgets/skeletons.dart';
 import '../widgets/responsive_layout.dart';
 import '../widgets/document_action_button.dart';
 import 'navigation_container.dart';
+import 'project_cabinets_screen.dart';
 import '../main.dart';
 
 class ShuDetailScreen extends StatefulWidget {
@@ -406,29 +407,6 @@ class _ShuDetailScreenState extends State<ShuDetailScreen>
     }
   }
 
-  String get _warrantyText {
-    final status = _cabinetDetail?['warranty_status'];
-    if (status == 'active') return 'Активна';
-    if (status == 'expiring_soon') return 'Истекает';
-    if (status == 'expired') return 'Истекла';
-    return 'Н/Д';
-  }
-
-  Color get _warrantyColor {
-    final status = _cabinetDetail?['warranty_status'];
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    switch (status) {
-      case 'active':
-        return const Color(0xFF10B981);
-      case 'expiring_soon':
-        return const Color(0xFFF59E0B);
-      case 'expired':
-        return isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626);
-      default:
-        return Colors.grey;
-    }
-  }
-
   void _onTelemetryAccessRevoked(int cabinetId) {
     if (mounted && int.tryParse(widget.shuId) == cabinetId) {
       setState(() => _hasTelemetryAccess = false);
@@ -558,77 +536,11 @@ class _ShuDetailScreenState extends State<ShuDetailScreen>
     );
   }
 
-  Widget _buildWarrantyExpiringBanner(ThemeData theme) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [Colors.orange.shade600, Colors.red.shade500],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.red.withValues(alpha: 0.15),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: const BoxDecoration(
-              color: Colors.white24,
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(Icons.warning_amber_rounded,
-                color: Colors.white, size: 24),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Срок гарантии истекает!',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  'Рекомендуем провести плановое ТО. Оформить заявку можно в разделе «Заявки».',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.9),
-                    fontSize: 11,
-                  ),
-                  textAlign: TextAlign.start,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildInfoTab() {
-    final theme = Theme.of(context);
-    final isExpiring = _cabinetDetail?['warranty_status'] == 'expiring_soon';
-
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: Column(
         children: [
-          if (isExpiring) ...[
-            _buildWarrantyExpiringBanner(theme),
-            const SizedBox(height: 16),
-          ],
           _buildInfoCard(),
         ],
       ),
@@ -637,6 +549,12 @@ class _ShuDetailScreenState extends State<ShuDetailScreen>
 
   Widget _buildInfoCard() {
     final theme = Theme.of(context);
+    final rawProjectId = _cabinetDetail?['project_id'];
+    final projectId = rawProjectId is int
+        ? rawProjectId
+        : int.tryParse(rawProjectId?.toString() ?? '');
+    final projectName = _cabinetDetail?['project_name']?.toString();
+    final hasProject = projectId != null && projectId > 0;
     return AnimatedCard(
       index: 0,
       child: Column(
@@ -646,35 +564,13 @@ class _ShuDetailScreenState extends State<ShuDetailScreen>
           const SizedBox(height: 16),
           _buildInfoRow('Предназначение', _cabinetDetail?['purpose'] ?? 'Н/Д'),
           const SizedBox(height: 16),
-          _buildInfoRow(
-              'Проект', _cabinetDetail?['project_name'] ?? 'Без проекта'),
-          Divider(height: 32, color: theme.colorScheme.outline),
-          _buildInfoRow('Дата начала гарантии',
-              _formatDate(_cabinetDetail?['warranty_starts_at'])),
-          const SizedBox(height: 16),
-          _buildInfoRow('Дата окончания гарантии',
-              _formatDate(_cabinetDetail?['warranty_ends_at'])),
-          const SizedBox(height: 20),
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 18),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  _warrantyColor.withValues(alpha: 0.15),
-                  _warrantyColor.withValues(alpha: 0.05)
-                ],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: _warrantyColor.withValues(alpha: 0.2)),
-            ),
-            child: Center(
-                child: Text(_warrantyText,
-                    style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                        color: _warrantyColor))),
+          _buildObjectRow(
+            theme,
+            projectId: projectId,
+            projectName: (projectName != null && projectName.isNotEmpty)
+                ? projectName
+                : (hasProject ? 'Объект #$projectId' : 'Без объекта'),
+            hasProject: hasProject,
           ),
           if (_cabinetDetail?['project_id'] == null ||
               _cabinetDetail?['project_id'] == 0) ...[
@@ -698,6 +594,64 @@ class _ShuDetailScreenState extends State<ShuDetailScreen>
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  Widget _buildObjectRow(
+    ThemeData theme, {
+    required int? projectId,
+    required String projectName,
+    required bool hasProject,
+  }) {
+    if (!hasProject) {
+      return _buildInfoRow('Объект', projectName);
+    }
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => ProjectCabinetsScreen(
+              projectId: projectId!,
+              projectName: projectName,
+            ),
+          ),
+        );
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            SizedBox(
+              width: 140,
+              child: Text(
+                'Объект',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                  fontSize: 14,
+                ),
+              ),
+            ),
+            Expanded(
+              child: Text(
+                projectName,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 14,
+                  color: theme.colorScheme.primary,
+                ),
+              ),
+            ),
+            Icon(
+              Icons.chevron_right,
+              size: 18,
+              color: theme.colorScheme.primary,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -894,16 +848,6 @@ class _ShuDetailScreenState extends State<ShuDetailScreen>
         },
       ),
     );
-  }
-
-  String _formatDate(String? dateStr) {
-    if (dateStr == null || dateStr == '—' || dateStr.trim().isEmpty) return '—';
-    try {
-      final parsed = DateTime.parse(dateStr);
-      return DateFormat('dd.MM.yyyy').format(parsed);
-    } catch (_) {
-      return dateStr;
-    }
   }
 }
 

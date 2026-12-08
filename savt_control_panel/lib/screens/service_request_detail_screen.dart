@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../theme/app_spacing.dart';
 import '../utils/app_notifications.dart';
+import '../utils/warranty_helper.dart';
 import '../services/service_request_service.dart';
 import '../widgets/gradient_scaffold.dart';
 import '../widgets/animated_card.dart';
@@ -276,6 +277,11 @@ class _ServiceRequestDetailScreenState extends State<ServiceRequestDetailScreen>
 
   Widget _buildInfoSection(ThemeData theme) {
     final chatId = _detail!['chat_id'];
+    final isUnderWarranty = ProjectWarrantyHelper.parseWarrantyBool(
+      _detail!['is_under_warranty'],
+    );
+    final warrantyText =
+        ProjectWarrantyHelper.getRequestWarrantyText(isUnderWarranty);
     return AnimatedCard(
       index: 0,
       child: Column(
@@ -284,6 +290,7 @@ class _ServiceRequestDetailScreenState extends State<ServiceRequestDetailScreen>
           const Text('Информация о заявке', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
           const SizedBox(height: 12),
           _buildInfoRow('Тип заявки', _requestTypeText(_detail!['request_type'] ?? '')),
+          if (warrantyText != null) _buildInfoRow('Гарантия', warrantyText),
           _buildInfoRow('Шкаф управления', _detail!['cabinet_object_number'] ?? 'Н/Д'),
           _buildInfoRow('Описание проблемы', _detail!['description'] ?? '', isMultiline: true),
           _buildInfoRow('Дата подачи', _formatDateTime(_detail!['created_at'])),

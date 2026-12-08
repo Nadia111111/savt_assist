@@ -23,7 +23,6 @@ class _ServiceRequestScreenState extends State<ServiceRequestScreen> {
   final TextEditingController _descriptionController = TextEditingController();
   String _requestType = 'repair';
   bool _isLoading = false;
-  Map<String, dynamic>? _cabinetDetail;
 
   int? _selectedCabinetId;
   String? _selectedCabinetNumber;
@@ -90,7 +89,6 @@ class _ServiceRequestScreenState extends State<ServiceRequestScreen> {
       final detail = await cabinetService.getCabinetDetail(cabinetId);
       if (mounted) {
         setState(() {
-          _cabinetDetail = detail;
           _selectedCabinetName = (detail['custom_name'] != null && detail['custom_name'].toString().isNotEmpty)
               ? detail['custom_name']
               : detail['type'];
@@ -98,11 +96,8 @@ class _ServiceRequestScreenState extends State<ServiceRequestScreen> {
 
           if (widget.requestType == 'non_warranty') {
             _requestType = 'diagnostics';
-          } else if (widget.requestType == 'warranty') {
-            _requestType = 'repair';
           } else {
-            _requestType =
-                detail['warranty_status'] == 'active' ? 'repair' : 'diagnostics';
+            _requestType = 'repair';
           }
         });
       }
@@ -468,19 +463,6 @@ class _ServiceRequestScreenState extends State<ServiceRequestScreen> {
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: theme.colorScheme.primary,
                                 fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          if (_cabinetDetail?['warranty_status'] != null)
-                            Text(
-                              _cabinetDetail!['warranty_status'] == 'active'
-                                  ? 'На гарантии'
-                                  : 'Гарантия истекла',
-                              style: TextStyle(
-                                color: _cabinetDetail!['warranty_status'] == 'active'
-                                    ? AppColors.success
-                                    : AppColors.error,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
                               ),
                             ),
                         ],

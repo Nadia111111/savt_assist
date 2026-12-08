@@ -17,6 +17,7 @@ import '../widgets/document_action_button.dart';
 import '../services/file_save_helper.dart';
 import '../services/download_manager.dart';
 import '../main.dart';
+import '../utils/warranty_helper.dart';
 
 class ProjectCabinetsScreen extends StatefulWidget {
   final int projectId;
@@ -152,8 +153,15 @@ class _ProjectCabinetsScreenState extends State<ProjectCabinetsScreen>
             errStr.contains('404') ||
             errStr.contains('не найден') ||
             errStr.contains('недоступен')) {
-          AppNotifications.show(context, 'Проект больше недоступен');
-          Navigator.pop(context, true);
+          AppNotifications.show(context, 'Объект недоступен');
+          if (Navigator.canPop(context)) {
+            Navigator.pop(context, true);
+          } else {
+            setState(() {
+              _error = 'Объект недоступен';
+              _isLoading = false;
+            });
+          }
           return;
         }
         if (showLoading) {
@@ -429,7 +437,6 @@ class _ProjectCabinetsScreenState extends State<ProjectCabinetsScreen>
                 objectNumber: pcab.objectNumber,
                 customName: pcab.adminInternalName ?? '',
                 unreadCount: 0,
-                warrantyStatus: 'unknown',
                 isPinned: isPinned,
               )).copyWith(isPinned: isPinned),
         );
@@ -468,9 +475,13 @@ class _ProjectCabinetsScreenState extends State<ProjectCabinetsScreen>
             return matchesName || matchesObjectNumber || matchesType;
           }).toList();
 
+    final effectiveTitle = (_projectDetails?.name.trim().isNotEmpty == true)
+        ? _projectDetails!.name
+        : widget.projectName;
+
     return GradientScaffold(
       currentNavIndex: 0,
-      appBarTitle: widget.projectName,
+      appBarTitle: effectiveTitle,
       showBackButton: true,
       appBarAction: IconButton(
         icon: Icon(_isSearchExpanded ? Icons.close : Icons.search,
@@ -538,6 +549,8 @@ class _ProjectCabinetsScreenState extends State<ProjectCabinetsScreen>
                   ),
                 ),
               ),
+
+              if (_projectDetails != null) _buildObjectWarrantyCard(context),
 
               TabBar(
                 controller: _tabController,
@@ -875,9 +888,119 @@ class _ProjectCabinetsScreenState extends State<ProjectCabinetsScreen>
     );
   }
 
+  Widget _buildObjectWarrantyCard(BuildContext context) {
+    final details = _projectDetails!;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final statusColor = ProjectWarrantyHelper.getStatusColor(
+      details.warrantyStatus,
+      isDark: isDark,
+    );
+    final statusText = ProjectWarrantyHelper.getStatusText(
+      details.warrantyStatus,
+    );
+    final statusIcon = ProjectWarrantyHelper.getStatusIcon(
+      details.warrantyStatus,
+    );
+    final startsAt =
+        ProjectWarrantyHelper.formatWarrantyDate(details.warrantyStartsAt);
+    final endsAt =
+        ProjectWarrantyHelper.formatWarrantyDate(details.warrantyEndsAt);
+    final isExpiring = ProjectWarrantyHelper.normalizeStatus(
+            details.warrantyStatus) ==
+        'expiring_soon';
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surface.withValues(alpha: 0.92),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: statusColor.withValues(alpha: 0.3),
+            width: 1,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(statusIcon, size: 18, color: statusColor),
+                const SizedBox(width: 8),
+                Text(
+                  'Гарантия объекта',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const Spacer(),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: statusColor.withValues(alpha: 0.3),
+                    ),
+                  ),
+                  child: Text(
+                    statusText,
+                    style: TextStyle(
+                      color: statusColor,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 11,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Начало: $startsAt',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    'Окончание: $endsAt',
+                    textAlign: TextAlign.end,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (isExpiring) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Срок гарантии истекает — рекомендуем оформить заявку на ТО.',
+                style: TextStyle(
+                  color: statusColor,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildCabinetCard(Cabinet cabinet, int index) {
     final theme = Theme.of(context);
-    final statusColor = _getWarrantyColor(cabinet.warrantyStatus);
     final displayName =
         cabinet.customName.isNotEmpty ? cabinet.customName : cabinet.type;
 
@@ -930,35 +1053,6 @@ class _ProjectCabinetsScreenState extends State<ProjectCabinetsScreen>
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                     fontSize: 11,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                        color: statusColor.withValues(alpha: 0.3), width: 1),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        _getWarrantyIcon(cabinet.warrantyStatus),
-                        size: 12,
-                        color: statusColor,
-                      ),
-                      gapW4,
-                      Text(
-                        _getWarrantyText(cabinet.warrantyStatus),
-                        style: TextStyle(
-                          color: statusColor,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
                   ),
                 ),
               ],
@@ -1135,45 +1229,5 @@ class _ProjectCabinetsScreenState extends State<ProjectCabinetsScreen>
         ),
       ),
     );
-  }
-
-  Color _getWarrantyColor(String status) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    switch (status) {
-      case 'active':
-        return AppColors.success;
-      case 'expiring_soon':
-        return AppColors.warning;
-      case 'expired':
-        return isDark ? AppColors.errorDark : AppColors.error;
-      default:
-        return const Color(0xFF64748B);
-    }
-  }
-
-  String _getWarrantyText(String status) {
-    switch (status) {
-      case 'active':
-        return 'На гарантии';
-      case 'expiring_soon':
-        return 'Скоро истекает';
-      case 'expired':
-        return 'Гарантия истекла';
-      default:
-        return 'Статус неизвестен';
-    }
-  }
-
-  IconData _getWarrantyIcon(String status) {
-    switch (status) {
-      case 'active':
-        return Icons.verified_user_outlined;
-      case 'expiring_soon':
-        return Icons.gpp_maybe_outlined;
-      case 'expired':
-        return Icons.gpp_bad_outlined;
-      default:
-        return Icons.help_outline;
-    }
   }
 }

@@ -5,6 +5,7 @@ class Project {
   final int cabinetCount;
   final bool isPinned;
   final bool isPrimary;
+  final String warrantyStatus;
 
   String get displayName => name;
 
@@ -14,11 +15,13 @@ class Project {
     required this.cabinetCount,
     this.isPinned = false,
     this.isPrimary = false,
+    this.warrantyStatus = 'none',
   });
 
   Project copyWith({
     bool? isPinned,
     bool? isPrimary,
+    String? warrantyStatus,
   }) {
     return Project(
       projectId: projectId,
@@ -26,6 +29,7 @@ class Project {
       cabinetCount: cabinetCount,
       isPinned: isPinned ?? this.isPinned,
       isPrimary: isPrimary ?? this.isPrimary,
+      warrantyStatus: warrantyStatus ?? this.warrantyStatus,
     );
   }
 
@@ -41,6 +45,9 @@ class Project {
       cabinetCount: parsedCount,
       isPinned: json['is_pinned'] == true,
       isPrimary: json['is_primary'] == true,
+      warrantyStatus:
+          (json['warranty_status'] ?? json['warrantyStatus'] ?? 'none')
+              .toString(),
     );
   }
 
@@ -51,6 +58,7 @@ class Project {
       'cabinet_count': cabinetCount,
       'is_pinned': isPinned,
       'is_primary': isPrimary,
+      'warranty_status': warrantyStatus,
     };
   }
 }
@@ -59,22 +67,34 @@ class ProjectDetails {
   final int projectId;
   final String name;
   final List<ProjectCabinetInfo> cabinets;
+  final String warrantyStatus;
+  final String? warrantyStartsAt;
+  final String? warrantyEndsAt;
 
   ProjectDetails({
     required this.projectId,
     required this.name,
     required this.cabinets,
+    this.warrantyStatus = 'none',
+    this.warrantyStartsAt,
+    this.warrantyEndsAt,
   });
 
   ProjectDetails copyWith({
     int? projectId,
     String? name,
     List<ProjectCabinetInfo>? cabinets,
+    String? warrantyStatus,
+    String? warrantyStartsAt,
+    String? warrantyEndsAt,
   }) {
     return ProjectDetails(
       projectId: projectId ?? this.projectId,
       name: name ?? this.name,
       cabinets: cabinets ?? this.cabinets,
+      warrantyStatus: warrantyStatus ?? this.warrantyStatus,
+      warrantyStartsAt: warrantyStartsAt ?? this.warrantyStartsAt,
+      warrantyEndsAt: warrantyEndsAt ?? this.warrantyEndsAt,
     );
   }
 
@@ -85,6 +105,13 @@ class ProjectDetails {
       projectId: id is int ? id : int.tryParse(id.toString()) ?? 0,
       name: json['name']?.toString() ?? '',
       cabinets: cabsList.map((c) => ProjectCabinetInfo.fromJson(c)).toList(),
+      warrantyStatus:
+          (json['warranty_status'] ?? json['warrantyStatus'] ?? 'none')
+              .toString(),
+      warrantyStartsAt:
+          (json['warranty_starts_at'] ?? json['warrantyStartsAt'])?.toString(),
+      warrantyEndsAt:
+          (json['warranty_ends_at'] ?? json['warrantyEndsAt'])?.toString(),
     );
   }
 }

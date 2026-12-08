@@ -11,7 +11,6 @@ void main() {
         'object_number': 'OBJ-101',
         'custom_name': 'Основной шкаф',
         'unread_count': 3,
-        'warranty_status': 'active',
         'is_pinned': true,
         'project_id': null,
       };
@@ -24,14 +23,13 @@ void main() {
       expect(cabinet.projectId, isNull);
     });
 
-    test('Cabinet.fromJson defaults is_pinned to false when omitted', () {
+    test('Cabinet.fromJson accepts responses when warranty fields are absent or present', () {
       final json = {
         'cabinet_id': 102,
         'type': 'ШУ Вентиляции',
         'object_number': 'OBJ-102',
         'custom_name': '',
         'unread_count': 0,
-        'warranty_status': 'expired',
         'project_id': 5,
         'project_name': 'Завод 1',
       };
@@ -50,7 +48,6 @@ void main() {
         objectNumber: 'NUM-200',
         customName: 'Шкаф 200',
         unreadCount: 0,
-        warrantyStatus: 'active',
         isPinned: false,
       );
 
@@ -85,7 +82,6 @@ void main() {
         objectNumber: '001',
         customName: 'Одиночный',
         unreadCount: 0,
-        warrantyStatus: 'active',
         projectId: null,
       );
 
@@ -100,7 +96,6 @@ void main() {
         objectNumber: '002',
         customName: 'Проектный',
         unreadCount: 0,
-        warrantyStatus: 'active',
         projectId: 42,
         projectName: 'Большой проект',
       );
@@ -117,7 +112,6 @@ void main() {
           objectNumber: '01',
           customName: '1',
           unreadCount: 0,
-          warrantyStatus: '',
           isPinned: true,
         ),
         Cabinet(
@@ -126,7 +120,6 @@ void main() {
           objectNumber: '02',
           customName: '2',
           unreadCount: 0,
-          warrantyStatus: '',
           isPinned: false,
         ),
       ];

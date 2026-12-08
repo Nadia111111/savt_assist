@@ -11,7 +11,9 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'theme/app_colors.dart';
 import 'auth/auth_page.dart';
 import 'screens/chat_screen.dart';
+import 'screens/project_cabinets_screen.dart';
 import 'screens/shu_detail_screen.dart';
+import 'utils/notification_navigation.dart';
 import 'screens/service_request_screen.dart';
 import 'screens/service_request_detail_screen.dart';
 import 'screens/request_detail_screen.dart';
@@ -237,64 +239,11 @@ PageRouteBuilder<T> _buildRoute<T>(Widget page, [RouteSettings? settings]) {
 }
 
 void handleNotificationNavigation(Map<String, dynamic> data) {
-  Map<String, dynamic> resolved = Map<String, dynamic>.from(data);
-  if (resolved['data'] is Map) {
-    resolved.addAll(Map<String, dynamic>.from(resolved['data']));
-  } else if (resolved['data'] is String && (resolved['data'] as String).isNotEmpty) {
-    try {
-      resolved.addAll(Map<String, dynamic>.from(jsonDecode(resolved['data'])));
-    } catch (_) {}
-  }
-  if (resolved['payload'] is Map) {
-    resolved.addAll(Map<String, dynamic>.from(resolved['payload']));
-  } else if (resolved['payload'] is String && (resolved['payload'] as String).isNotEmpty) {
-    try {
-      resolved.addAll(Map<String, dynamic>.from(jsonDecode(resolved['payload'])));
-    } catch (_) {}
-  }
-
-  final chatId = resolved['chat_id']?.toString() ?? resolved['chatId']?.toString();
-  final type = resolved['type']?.toString();
-  final entityType = resolved['entity_type']?.toString() ?? resolved['entityType']?.toString();
-  final reclamationId = resolved['reclamation_id']?.toString() ??
-      resolved['reclamationId']?.toString() ??
-      ((type == 'reclamation' || type == 'reclamation_status' || entityType == 'reclamation')
-          ? (resolved['id']?.toString() ?? resolved['entity_id']?.toString())
-          : null);
-  final requestId =
-      resolved['request_id']?.toString() ?? resolved['requestId']?.toString();
-  final cabinetId =
-      resolved['cabinet_id']?.toString() ?? resolved['shu_id']?.toString() ?? resolved['cabinetId']?.toString();
-
-  if (chatId != null && chatId.isNotEmpty) {
-    ControlPanelApp.navigatorKey.currentState?.pushNamed('/chat/$chatId');
-  } else if (reclamationId != null && reclamationId.isNotEmpty) {
-    ControlPanelApp.navigatorKey.currentState
-        ?.pushNamed('/reclamation-detail/$reclamationId');
-  } else if (requestId != null && requestId.isNotEmpty) {
-    ControlPanelApp.navigatorKey.currentState
-        ?.pushNamed('/service-request-detail/$requestId');
-  } else if (type == 'reclamation' || type == 'reclamations') {
-    ControlPanelApp.navigatorKey.currentState?.pushNamed('/reclamations');
-  } else if (type == 'request_status' || type == 'service_request') {
-    ControlPanelApp.navigatorKey.currentState?.pushNamed('/my-requests');
-  } else if (cabinetId != null && cabinetId.isNotEmpty) {
-    ControlPanelApp.navigatorKey.currentState
-        ?.pushNamed('/shu-detail/$cabinetId');
-  } else if (type == 'chat_message') {
-    ControlPanelApp.navigatorKey.currentState?.pushNamed('/chats');
-  } else if (type == 'warranty_expiring') {
-    ControlPanelApp.navigatorKey.currentState?.pushNamed('/notifications');
-  } else if (type == 'cabinet_alarm') {
-    if (cabinetId != null && cabinetId.isNotEmpty) {
-      ControlPanelApp.navigatorKey.currentState
-          ?.pushNamed('/shu-detail/$cabinetId');
-    } else {
-      ControlPanelApp.navigatorKey.currentState?.pushNamed('/notifications');
-    }
-  } else {
-    ControlPanelApp.navigatorKey.currentState?.pushNamed('/notifications');
-  }
+  final target = resolveNotificationRoute(data);
+  ControlPanelApp.navigatorKey.currentState?.pushNamed(
+    target.routeName,
+    arguments: target.arguments,
+  );
 }
 
 class ControlPanelApp extends StatefulWidget {
@@ -801,6 +750,17 @@ class _ControlPanelAppState extends State<ControlPanelApp> {
             }
             if (settings.name == '/chat-settings') {
               return _buildRoute(const ChatSettingsScreen());
+            }
+            if (settings.name?.startsWith('/project/') == true) {
+              final idStr = settings.name!.split('/').last;
+              final projectId = int.tryParse(idStr) ?? 0;
+              final args = settings.arguments as Map<String, dynamic>?;
+              final projectName =
+                  args?['project_name']?.toString() ?? 'Объект';
+              return _buildRoute(ProjectCabinetsScreen(
+                projectId: projectId,
+                projectName: projectName,
+              ));
             }
             if (settings.name?.startsWith('/shu-detail/') == true) {
               final parts = settings.name!.split('/');

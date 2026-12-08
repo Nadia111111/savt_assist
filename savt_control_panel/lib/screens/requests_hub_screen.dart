@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../theme/app_colors.dart';
+import '../utils/warranty_helper.dart';
 import '../models/reclamations.dart';
 import '../widgets/gradient_scaffold.dart';
 import '../widgets/skeletons.dart';
@@ -507,6 +508,14 @@ class _RequestsHubScreenState extends State<RequestsHubScreen>
     final desc = item['description']?.toString() ?? 'Без описания';
     final type = _getServiceTypeText(item['request_type']?.toString() ?? '');
     final date = _formatDate(item['created_at']?.toString());
+    final isUnderWarranty =
+        ProjectWarrantyHelper.parseWarrantyBool(item['is_under_warranty']);
+    final warrantyText =
+        ProjectWarrantyHelper.getRequestWarrantyText(isUnderWarranty);
+    final warrantyColor = ProjectWarrantyHelper.getRequestWarrantyColor(
+      isUnderWarranty,
+      isDark: theme.brightness == Brightness.dark,
+    );
 
     return AnimatedCard(
       index: index,
@@ -533,6 +542,25 @@ class _RequestsHubScreenState extends State<RequestsHubScreen>
                   ),
                 ),
               ),
+              if (warrantyText != null) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: warrantyColor.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    warrantyText,
+                    style: TextStyle(
+                      color: warrantyColor,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 11,
+                    ),
+                  ),
+                ),
+              ],
               const Spacer(),
               Icon(Icons.chat_bubble_outline, size: 14, color: theme.colorScheme.primary),
               const SizedBox(width: 4),

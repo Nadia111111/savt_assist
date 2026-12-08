@@ -23,6 +23,10 @@ class NotificationItem {
       int.tryParse((data?['reclamation_id'] ?? data?['reclamationId'])?.toString() ?? '');
   int? get requestId =>
       int.tryParse((data?['request_id'] ?? data?['requestId'])?.toString() ?? '');
+  int? get projectId =>
+      int.tryParse((data?['project_id'] ?? data?['projectId'])?.toString() ?? '');
+  int? get daysLeft =>
+      int.tryParse((data?['days_left'] ?? data?['daysLeft'])?.toString() ?? '');
   int? get cabinetId =>
       int.tryParse((data?['cabinet_id'] ?? data?['shu_id'] ?? data?['cabinetId'])?.toString() ?? '');
   int? get chatId =>
@@ -71,6 +75,10 @@ class NotificationItem {
       'reclamationId',
       'request_id',
       'requestId',
+      'project_id',
+      'projectId',
+      'days_left',
+      'daysLeft',
       'cabinet_id',
       'shu_id',
       'cabinetId',

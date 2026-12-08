@@ -257,6 +257,15 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     if (notification.type != null && !data.containsKey('type')) {
       data['type'] = notification.type;
     }
+    if (notification.projectId != null && !data.containsKey('project_id')) {
+      data['project_id'] = notification.projectId;
+    }
+    if (notification.cabinetId != null && !data.containsKey('cabinet_id')) {
+      data['cabinet_id'] = notification.cabinetId;
+    }
+    if (notification.daysLeft != null && !data.containsKey('days_left')) {
+      data['days_left'] = notification.daysLeft;
+    }
     handleNotificationNavigation(data);
   }
 
