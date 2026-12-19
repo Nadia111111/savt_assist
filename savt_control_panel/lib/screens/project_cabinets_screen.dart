@@ -1,7 +1,6 @@
 // lib/screens/project_cabinets_screen.dart
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:open_file/open_file.dart';
 import '../theme/app_colors.dart';
 import '../utils/app_notifications.dart';
@@ -14,6 +13,7 @@ import '../models/project.dart';
 import '../widgets/responsive_layout.dart';
 import '../widgets/draggable_floating_pill_overlay.dart';
 import '../widgets/document_action_button.dart';
+import '../widgets/add_cabinet_request_sheet.dart';
 import '../services/file_save_helper.dart';
 import '../services/download_manager.dart';
 import '../main.dart';
@@ -46,8 +46,6 @@ class _ProjectCabinetsScreenState extends State<ProjectCabinetsScreen>
 
   bool _isLoading = true;
   String _error = '';
-  bool _isSubmitting = false;
-  final TextEditingController _commentController = TextEditingController();
 
   bool _isSearchExpanded = false;
   final TextEditingController _searchController = TextEditingController();
@@ -69,46 +67,21 @@ class _ProjectCabinetsScreenState extends State<ProjectCabinetsScreen>
   @override
   void dispose() {
     _tabController.dispose();
-    _commentController.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
     super.dispose();
   }
 
-  Future<void> _addCabinetByPhoto() async {
-    final picker = ImagePicker();
-    final pickedFile = await picker.pickImage(source: ImageSource.camera);
-    if (pickedFile == null) return;
-
-    setState(() => _isSubmitting = true);
-
-    try {
-      final photoUrl = await uploadService.uploadAttachment(pickedFile.path);
-      await cabinetService.addCabinetByPhoto(
-        projectId: widget.projectId,
-        photoUrl: photoUrl,
-        userComment: _commentController.text.trim().isEmpty
-            ? null
-            : _commentController.text.trim(),
-      );
-
-      if (mounted) {
-        AppNotifications.show(
-          context,
-          'Заявка на добавление шкафа отправлена',
-        );
-        _commentController.clear();
-        _loadProjectDetails();
-      }
-    } catch (e) {
-      if (mounted) {
-        AppNotifications.show(context, 'Ошибка: $e');
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isSubmitting = false);
-      }
-    }
+  Future<void> _openAddCabinetRequestSheet() async {
+    final effectiveTitle = (_projectDetails?.name.trim().isNotEmpty == true)
+        ? _projectDetails!.name
+        : widget.projectName;
+    await showAddCabinetRequestSheet(
+      context,
+      initialProjectId: widget.projectId,
+      initialProjectName: effectiveTitle,
+      onSubmitted: () => _loadProjectDetails(showLoading: false),
+    );
   }
 
   Future<void> _loadProjectDetails({bool showLoading = true}) async {
@@ -513,11 +486,11 @@ class _ProjectCabinetsScreenState extends State<ProjectCabinetsScreen>
       body: DraggableFloatingPillOverlay(
         storageKey: 'fab_pos_add_shu',
         heroTag: 'scanner_to_add_shu',
-        icon: Icons.camera_alt,
+        icon: Icons.add_a_photo_outlined,
         label: 'Добавить ШУ',
         estimatedWidth: 160.0,
-        isVisible: _selectedTabIndex == 0 && !_isSubmitting,
-        onTap: _addCabinetByPhoto,
+        isVisible: _selectedTabIndex == 0,
+        onTap: _openAddCabinetRequestSheet,
         child: ResponsiveContainer(
           maxWidth: 600,
           child: Column(

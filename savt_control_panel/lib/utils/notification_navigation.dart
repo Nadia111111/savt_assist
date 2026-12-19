@@ -3,8 +3,19 @@ import 'dart:convert';
 class NotificationRouteTarget {
   final String routeName;
   final Map<String, dynamic>? arguments;
+  final bool isCabinetRequest;
+  final String? cabinetId;
+  final String? dialogTitle;
+  final String? dialogBody;
 
-  const NotificationRouteTarget(this.routeName, {this.arguments});
+  const NotificationRouteTarget(
+    this.routeName, {
+    this.arguments,
+    this.isCabinetRequest = false,
+    this.cabinetId,
+    this.dialogTitle,
+    this.dialogBody,
+  });
 }
 
 String? _nonEmptyString(dynamic value) {
@@ -30,6 +41,7 @@ void _mergeNestedMap(Map<String, dynamic> target, dynamic candidate) {
 /// Resolves the navigation route for both notification history records (`GET /notifications`)
 /// and raw FCM data payloads (where values arrive as strings and `type` may be omitted).
 NotificationRouteTarget resolveNotificationRoute(Map<String, dynamic> data) {
+  final topType = _nonEmptyString(data['type']);
   final resolved = Map<String, dynamic>.from(data);
   _mergeNestedMap(resolved, resolved['data']);
   _mergeNestedMap(resolved, resolved['payload']);
@@ -61,6 +73,31 @@ NotificationRouteTarget resolveNotificationRoute(Map<String, dynamic> data) {
         resolved['projectName'] ??
         resolved['object_name'],
   );
+  final title = _nonEmptyString(resolved['title'] ?? resolved['message_title']);
+  final body = _nonEmptyString(
+    resolved['body'] ??
+        resolved['message_body'] ??
+        resolved['message'] ??
+        resolved['admin_response'],
+  );
+
+  // Заявки на добавление ШУ (`data.type == 'cabinet_request'`) имеют приоритет
+  // перед общим `request_status`, так как в истории у них верхний type == 'request_status'.
+  if (type == 'cabinet_request' || topType == 'cabinet_request') {
+    if (cabinetId != null) {
+      return NotificationRouteTarget(
+        '/shu-detail/$cabinetId',
+        isCabinetRequest: true,
+        cabinetId: cabinetId,
+      );
+    }
+    return NotificationRouteTarget(
+      '/notifications',
+      isCabinetRequest: true,
+      dialogTitle: title ?? 'Заявка на добавление ШУ отклонена',
+      dialogBody: body ?? 'Заявка отклонена администратором.',
+    );
+  }
 
   if (chatId != null) {
     return NotificationRouteTarget('/chat/$chatId');

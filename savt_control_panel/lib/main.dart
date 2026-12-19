@@ -238,8 +238,58 @@ PageRouteBuilder<T> _buildRoute<T>(Widget page, [RouteSettings? settings]) {
   );
 }
 
+void _refreshAfterCabinetRequestUpdate() {
+  cabinetService.clearPendingCabinetAddRequest();
+  cabinetService.getUserCabinets(forceRefresh: true).then<void>((_) {}, onError: (_) {});
+  cabinetService.getUserProjects(forceRefresh: true).then<void>((_) {}, onError: (_) {});
+  MainNavigationContainer.globalKey.currentState?.refreshShuList();
+}
+
+Map<String, dynamic> _mergeRemoteMessageNotification(RemoteMessage message) {
+  final payload = Map<String, dynamic>.from(message.data);
+  if (message.notification?.title != null && !payload.containsKey('title')) {
+    payload['title'] = message.notification!.title;
+  }
+  if (message.notification?.body != null && !payload.containsKey('body')) {
+    payload['body'] = message.notification!.body;
+  }
+  return payload;
+}
+
 void handleNotificationNavigation(Map<String, dynamic> data) {
   final target = resolveNotificationRoute(data);
+  if (target.isCabinetRequest) {
+    _refreshAfterCabinetRequestUpdate();
+    if (target.cabinetId != null) {
+      ControlPanelApp.navigatorKey.currentState?.pushNamed(
+        target.routeName,
+        arguments: target.arguments,
+      );
+    } else {
+      final ctx = ControlPanelApp.navigatorKey.currentContext;
+      if (ctx != null) {
+        showDialog<void>(
+          context: ctx,
+          builder: (dialogCtx) => AlertDialog(
+            title: Text(target.dialogTitle ?? 'Заявка на добавление ШУ'),
+            content: Text(
+              target.dialogBody ?? 'Заявка рассмотрена администратором.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogCtx),
+                child: const Text('Понятно'),
+              ),
+            ],
+          ),
+        );
+      } else {
+        ControlPanelApp.navigatorKey.currentState?.pushNamed('/notifications');
+      }
+    }
+    return;
+  }
+
   ControlPanelApp.navigatorKey.currentState?.pushNamed(
     target.routeName,
     arguments: target.arguments,
@@ -289,6 +339,10 @@ class _ControlPanelAppState extends State<ControlPanelApp> {
       // Обработка push-уведомлений на переднем плане (foreground)
       FirebaseMessaging.onMessage.listen((RemoteMessage message) async {
         debugPrint('Foreground push received: ${message.data}');
+        final payloadData = _mergeRemoteMessageNotification(message);
+        if (payloadData['type']?.toString() == 'cabinet_request') {
+          _refreshAfterCabinetRequestUpdate();
+        }
         final title = message.notification?.title ??
             message.data['title'] ??
             message.data['message_title'] ??
@@ -320,13 +374,13 @@ class _ControlPanelAppState extends State<ControlPanelApp> {
           title: title,
           body: body,
           notificationDetails: details,
-          payload: jsonEncode(message.data),
+          payload: jsonEncode(payloadData),
         );
       });
 
       FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
         debugPrint('App opened from notification: ${message.data}');
-        handleNotificationNavigation(message.data);
+        handleNotificationNavigation(_mergeRemoteMessageNotification(message));
       });
 
       FirebaseMessaging.instance
@@ -334,8 +388,9 @@ class _ControlPanelAppState extends State<ControlPanelApp> {
           .then((RemoteMessage? message) {
         if (message != null) {
           debugPrint('Initial message received: ${message.data}');
+          final merged = _mergeRemoteMessageNotification(message);
           Future.delayed(const Duration(milliseconds: 500), () {
-            handleNotificationNavigation(message.data);
+            handleNotificationNavigation(merged);
           });
         }
       }).catchError((e) {

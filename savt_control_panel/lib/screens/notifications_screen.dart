@@ -257,6 +257,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     if (notification.type != null && !data.containsKey('type')) {
       data['type'] = notification.type;
     }
+    if (notification.title.isNotEmpty && !data.containsKey('title')) {
+      data['title'] = notification.title;
+    }
+    if (notification.body.isNotEmpty && !data.containsKey('body')) {
+      data['body'] = notification.body;
+    }
     if (notification.projectId != null && !data.containsKey('project_id')) {
       data['project_id'] = notification.projectId;
     }
@@ -773,7 +779,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: Text(
-                          _getTypeLabel(notification.type!),
+                          notification.data?['type']?.toString() ==
+                                  'cabinet_request'
+                              ? 'Добавление ШУ'
+                              : _getTypeLabel(notification.type!),
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.onPrimaryContainer,
                             fontSize: 9,

@@ -8,6 +8,7 @@ import '../utils/app_notifications.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../widgets/gradient_scaffold.dart';
 import '../widgets/responsive_layout.dart';
+import '../widgets/add_cabinet_request_sheet.dart';
 import 'navigation_container.dart';
 import '../main.dart';
 
@@ -632,6 +633,16 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                       ),
                     ),
                   ),
+                  if (!isProject) ...[
+                    const SizedBox(height: 8),
+                    TextButton.icon(
+                      onPressed: _isProcessing
+                          ? null
+                          : () => showAddCabinetRequestSheet(context),
+                      icon: const Icon(Icons.add_a_photo_outlined, size: 18),
+                      label: const Text('Нет QR-кода? Подать заявку по фото'),
+                    ),
+                  ],
                 ],
               ),
             ),

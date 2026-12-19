@@ -8,6 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'network_service.dart';
 import 'db_service.dart';
+import 'cabinet_service.dart';
+import 'upload_service.dart';
 import '../main.dart'; // Для глобального chatService
 
 class OfflineService {
@@ -18,6 +20,7 @@ class OfflineService {
   final List<Map<String, dynamic>> _messageQueue = [];
   final List<Map<String, dynamic>> _downloadQueue = [];
   final List<Map<String, dynamic>> _serviceRequestQueue = [];
+  final List<Map<String, dynamic>> _cabinetAddRequestQueue = [];
   bool _isOnline = true;
   Timer? _connectionTimer;
   StreamSubscription<ConnectivityResult>? _connectivitySubscription;
@@ -76,6 +79,7 @@ class OfflineService {
     });
     _loadMessageQueue();
     _loadServiceRequestQueue();
+    _loadCabinetAddRequestQueue();
     // Пересчитать счетчик pending-действий после загрузки очередей
     WidgetsBinding.instance.addPostFrameCallback((_) {
       pendingActionCount.value = totalQueueSize;
@@ -178,7 +182,8 @@ class OfflineService {
   int get totalQueueSize =>
       _messageQueue.length +
       _downloadQueue.length +
-      _serviceRequestQueue.length;
+      _serviceRequestQueue.length +
+      _cabinetAddRequestQueue.length;
 
   List<Map<String, dynamic>> get pendingMessages =>
       List.unmodifiable(_messageQueue);
@@ -188,6 +193,9 @@ class OfflineService {
 
   List<Map<String, dynamic>> get pendingServiceRequests =>
       List.unmodifiable(_serviceRequestQueue);
+
+  List<Map<String, dynamic>> get pendingCabinetAddRequests =>
+      List.unmodifiable(_cabinetAddRequestQueue);
 
   /// Проверить конфликт синхронизации между кэшом и сервером
   /// Использует серверные данные как приоритетные
@@ -240,7 +248,8 @@ class OfflineService {
   Future<void> _processQueues() async {
     if (_messageQueue.isEmpty &&
         _downloadQueue.isEmpty &&
-        _serviceRequestQueue.isEmpty) {
+        _serviceRequestQueue.isEmpty &&
+        _cabinetAddRequestQueue.isEmpty) {
       return;
     }
 
@@ -306,6 +315,10 @@ class OfflineService {
           print('Ошибка отправки сервисной заявки из оффлайн-очереди: $e');
         }
       }
+    }
+
+    if (_cabinetAddRequestQueue.isNotEmpty) {
+      syncedCount += await processCabinetAddRequestQueue();
     }
 
     _downloadQueue.clear();
@@ -417,10 +430,12 @@ class OfflineService {
     _messageQueue.clear();
     _downloadQueue.clear();
     _serviceRequestQueue.clear();
+    _cabinetAddRequestQueue.clear();
     
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('message_queue', '[]');
     await prefs.setString('service_request_queue', '[]');
+    await prefs.setString('cabinet_add_request_queue', '[]');
     
     pendingActionCount.value = 0;
   }
@@ -457,7 +472,8 @@ class OfflineService {
         key == 'reclamations_list' ||
         key == 'service_requests_list' ||
         key == 'message_queue' ||
-        key == 'service_request_queue') {
+        key == 'service_request_queue' ||
+        key == 'cabinet_add_request_queue') {
       return true;
     }
     return false;
@@ -531,6 +547,146 @@ class OfflineService {
         final List<dynamic> parsed = jsonDecode(qStr);
         _serviceRequestQueue.clear();
         _serviceRequestQueue.addAll(parsed.map((e) => e as Map<String, dynamic>));
+      }
+    } catch (_) {}
+  }
+
+  // Cabinet Addition Request Queue (POST /cabinets/add-by-photo)
+  void addCabinetAddRequestToQueue({
+    required int projectId,
+    String? photoUrl,
+    String? localFilePath,
+    String? userComment,
+    String? projectName,
+  }) {
+    if (totalQueueSize >= maxQueueSize) {
+      queueLimitNotifier.value =
+          'Очередь действий переполнена ($maxQueueSize). Очистите очередь или дождитесь синхронизации.';
+      return;
+    }
+    final cleanComment = userComment?.trim();
+    _cabinetAddRequestQueue.add({
+      'id': '${DateTime.now().microsecondsSinceEpoch}_$projectId',
+      'project_id': projectId,
+      if (photoUrl != null && photoUrl.trim().isNotEmpty)
+        'photo_url': photoUrl.trim(),
+      if (localFilePath != null && localFilePath.isNotEmpty)
+        'local_file_path': localFilePath,
+      if (cleanComment != null && cleanComment.isNotEmpty)
+        'user_comment': cleanComment,
+      if (projectName != null && projectName.isNotEmpty)
+        'project_name': projectName,
+      'timestamp': DateTime.now().toIso8601String(),
+    });
+    _saveCabinetAddRequestQueue();
+    pendingActionCount.value = totalQueueSize;
+  }
+
+  Future<int> processCabinetAddRequestQueue({
+    CabinetService? cabinetSvc,
+    UploadService? uploadSvc,
+  }) async {
+    if (_cabinetAddRequestQueue.isEmpty) return 0;
+    final cabSvc = cabinetSvc ?? cabinetService;
+    final upSvc = uploadSvc ?? uploadService;
+    int syncedCount = 0;
+
+    final copy = List<Map<String, dynamic>>.from(_cabinetAddRequestQueue);
+    for (final item in copy) {
+      final itemId = item['id'];
+      final projectId = item['project_id'] is int
+          ? item['project_id'] as int
+          : int.tryParse(item['project_id']?.toString() ?? '') ?? 0;
+      String? photoUrl = item['photo_url']?.toString();
+      final localPath = item['local_file_path']?.toString();
+      final comment = item['user_comment']?.toString();
+      final projectName = item['project_name']?.toString();
+
+      try {
+        if ((photoUrl == null || photoUrl.trim().isEmpty) &&
+            localPath != null &&
+            localPath.isNotEmpty) {
+          photoUrl = await upSvc.uploadAttachment(localPath);
+          final idx =
+              _cabinetAddRequestQueue.indexWhere((x) => x['id'] == itemId);
+          if (idx != -1) {
+            _cabinetAddRequestQueue[idx]['photo_url'] = photoUrl;
+            await _saveCabinetAddRequestQueue();
+          }
+        }
+
+        if (photoUrl == null || photoUrl.trim().isEmpty) {
+          _cabinetAddRequestQueue.removeWhere((x) => x['id'] == itemId);
+          await _saveCabinetAddRequestQueue();
+          continue;
+        }
+
+        await cabSvc.addCabinetByPhoto(
+          projectId: projectId,
+          photoUrl: photoUrl,
+          userComment: comment,
+          projectName: projectName,
+        );
+
+        _cabinetAddRequestQueue.removeWhere((x) => x['id'] == itemId);
+        await _saveCabinetAddRequestQueue();
+        syncedCount++;
+      } on CabinetAddRequestException catch (e) {
+        if (e.statusCode == 409) {
+          // 409 трактуется как «заявка уже доставлена на сервер» — снимаем из очереди
+          _cabinetAddRequestQueue.removeWhere((x) => x['id'] == itemId);
+          await _saveCabinetAddRequestQueue();
+          await cabSvc.savePendingCabinetAddRequest(
+            projectId: projectId,
+            projectName: projectName,
+          );
+          syncedCount++;
+        } else if (e.statusCode == 403 || e.statusCode == 422) {
+          if (e.statusCode == 422 &&
+              localPath != null &&
+              localPath.isNotEmpty &&
+              item['retried_reupload'] != true) {
+            final idx =
+                _cabinetAddRequestQueue.indexWhere((x) => x['id'] == itemId);
+            if (idx != -1) {
+              _cabinetAddRequestQueue[idx].remove('photo_url');
+              _cabinetAddRequestQueue[idx]['retried_reupload'] = true;
+              await _saveCabinetAddRequestQueue();
+            }
+          } else {
+            _cabinetAddRequestQueue.removeWhere((x) => x['id'] == itemId);
+            await _saveCabinetAddRequestQueue();
+            syncConflictNotifier.value = e.message;
+          }
+        }
+      } catch (e) {
+        debugPrint('Ошибка отправки заявки на добавление ШУ из оффлайн-очереди: $e');
+      }
+    }
+
+    pendingActionCount.value = totalQueueSize;
+    return syncedCount;
+  }
+
+  Future<void> _saveCabinetAddRequestQueue() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+          'cabinet_add_request_queue', jsonEncode(_cabinetAddRequestQueue));
+    } catch (e) {
+      debugPrint('Ошибка сохранения очереди заявок на ШУ: $e');
+    }
+  }
+
+  Future<void> _loadCabinetAddRequestQueue() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final qStr = prefs.getString('cabinet_add_request_queue');
+      if (qStr != null) {
+        final List<dynamic> parsed = jsonDecode(qStr);
+        _cabinetAddRequestQueue.clear();
+        _cabinetAddRequestQueue
+            .addAll(parsed.map((e) => Map<String, dynamic>.from(e as Map)));
       }
     } catch (_) {}
   }

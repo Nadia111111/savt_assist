@@ -13,6 +13,26 @@ class UploadService {
   static const int maxVideoSizeBytes = 100 * 1024 * 1024; // 100 MB
   static const int maxVoiceSizeBytes = 25 * 1024 * 1024; // 25 MB
 
+  static const Set<String> supportedPhotoExtensions = {
+    'jpg',
+    'jpeg',
+    'png',
+    'webp',
+    'gif',
+    'bmp',
+    'heic',
+    'heif',
+    'avif',
+  };
+
+  static bool isSupportedPhotoName(String pathOrName) {
+    final clean = pathOrName.split('?').first.split('#').first.toLowerCase();
+    final dot = clean.lastIndexOf('.');
+    if (dot == -1 || dot == clean.length - 1) return false;
+    final ext = clean.substring(dot + 1);
+    return supportedPhotoExtensions.contains(ext);
+  }
+
   static bool isVideo(String pathOrName) {
     final lower = pathOrName.toLowerCase();
     return lower.endsWith('.mp4') ||
@@ -101,6 +121,22 @@ class UploadService {
     } on DioException catch (e) {
       throw _handleError(e);
     }
+  }
+
+  /// Кроссплатформенная загрузка выбранного фото (Web + Mobile).
+  Future<String> uploadPickedPhoto(XFile file, {bool compress = true}) async {
+    final name = file.name.isNotEmpty ? file.name : file.path;
+    if (name.contains('.') && !isSupportedPhotoName(name)) {
+      throw 'Неподдерживаемый формат фото. Допустимы JPG, PNG, WEBP, GIF, BMP, HEIC, AVIF';
+    }
+    if (kIsWeb) {
+      final bytes = await file.readAsBytes();
+      return uploadAttachmentBytes(
+        bytes,
+        file.name.isNotEmpty ? file.name : 'cabinet_photo.jpg',
+      );
+    }
+    return uploadAttachment(file.path, compress: compress);
   }
 
   /// Загрузить файл из байтов (для веб-версии, буфера обмена и т.д.)
@@ -359,38 +395,47 @@ class UploadService {
   }
 
   String _handleError(DioException e) {
-    if (e.response?.statusCode == 413) {
-      return 'Файл слишком большой';
+    final status = e.response?.statusCode;
+    final detailRaw = e.response?.data is Map ? e.response?.data['detail'] : null;
+    final detailText = detailRaw is String && detailRaw.trim().isNotEmpty
+        ? detailRaw.trim()
+        : null;
+
+    if (status == 401) {
+      return 'Сессия истекла. Войдите заново.';
     }
-    if (e.response?.statusCode == 429) {
-      if (e.response?.data is Map && e.response?.data['detail'] != null) {
-        final detail = e.response!.data['detail'];
-        if (detail is String && detail.isNotEmpty) return detail;
-      }
-      return 'Суточный лимит загрузок исчерпан (500 МБ). Попробуйте позже';
+    if (status == 413) {
+      return 'Файл слишком большой (максимум 30 МБ)';
     }
-    if (e.response?.statusCode == 422) {
-      return 'Проверьте введённые данные';
+    if (status == 415) {
+      return detailText ??
+          'Неподдерживаемый тип файла. Загрузите изображение (JPG, PNG, WEBP и др.)';
     }
-    if (e.response?.statusCode == 502 ||
-        e.response?.statusCode == 503 ||
-        e.response?.statusCode == 504) {
-      final detail = e.response?.data is Map ? e.response?.data['detail'] : null;
-      if (detail is String && detail.isNotEmpty) return detail;
-      return 'Сервис временно недоступен, попробуйте ещё раз через минуту';
+    if (status == 429) {
+      return detailText ??
+          'Превышен лимит загрузок. Попробуйте позже';
     }
-    if (e.response?.data is Map && e.response?.data['detail'] != null) {
-      final detail = e.response!.data['detail'];
-      if (detail is String) return detail;
-      if (detail is List) {
+    if (status == 422) {
+      return detailText ?? 'Файл не прошёл проверку. Выберите другое фото';
+    }
+    if (status == 502 || status == 503 || status == 504) {
+      return detailText ??
+          'Сервис временно недоступен, попробуйте ещё раз через минуту';
+    }
+    if (detailRaw != null) {
+      if (detailText != null) return detailText;
+      if (detailRaw is List) {
         return 'Проверьте введённые данные';
       }
-      return detail.toString();
+      return detailRaw.toString();
     }
     if (e.type == DioExceptionType.connectionTimeout ||
         e.type == DioExceptionType.receiveTimeout ||
         e.type == DioExceptionType.sendTimeout) {
       return 'Сервис временно недоступен, попробуйте ещё раз через минуту';
+    }
+    if (e.type == DioExceptionType.connectionError) {
+      return 'Нет подключения к интернету';
     }
     return 'Ошибка загрузки файла';
   }

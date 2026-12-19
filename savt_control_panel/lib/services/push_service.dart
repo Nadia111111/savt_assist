@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'api_client.dart';
 import '../main.dart';
+import '../screens/navigation_container.dart';
 import 'package:app_badge_plus/app_badge_plus.dart';
 
 class PushService {
@@ -81,11 +82,23 @@ class PushService {
           }
 
           // In foreground, always display local notification so user sees the incoming notification
+          final payloadData = Map<String, dynamic>.from(message.data);
+          if (title != null && !payloadData.containsKey('title')) {
+            payloadData['title'] = title;
+          }
+          if (body != null && !payloadData.containsKey('body')) {
+            payloadData['body'] = body;
+          }
+          if (payloadData['type']?.toString() == 'cabinet_request') {
+            cabinetService.clearPendingCabinetAddRequest();
+            cabinetService.getUserCabinets(forceRefresh: true).then<void>((_) {}, onError: (_) {});
+            MainNavigationContainer.globalKey.currentState?.refreshShuList();
+          }
           if (title != null || body != null) {
             _showLocalNotification(
               title: title ?? 'Новое уведомление',
               body: body ?? '',
-              data: message.data,
+              data: payloadData,
             );
           }
         });

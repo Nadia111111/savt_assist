@@ -2,12 +2,23 @@
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'api_client.dart';
 import 'offline_service.dart';
 import 'db_service.dart';
 import '../models/cabinet.dart';
 import '../models/project.dart';
 import '../models/telemetry.dart';
+
+class CabinetAddRequestException implements Exception {
+  final int? statusCode;
+  final String message;
+
+  const CabinetAddRequestException(this.statusCode, this.message);
+
+  @override
+  String toString() => message;
+}
 
 class CabinetService {
   final ApiClient _apiClient;
@@ -849,31 +860,138 @@ class CabinetService {
     return fallback ?? (data?.toString() ?? 'Неизвестная ошибка');
   }
 
+  static const String _pendingCabinetReqKey = 'pending_cabinet_add_request';
+
+  Future<Map<String, dynamic>?> getPendingCabinetAddRequest() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_pendingCabinetReqKey);
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) return decoded;
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> savePendingCabinetAddRequest({
+    required int projectId,
+    int? requestId,
+    String? projectName,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _pendingCabinetReqKey,
+        jsonEncode({
+          'project_id': projectId,
+          if (requestId != null) 'request_id': requestId,
+          if (projectName != null && projectName.isNotEmpty)
+            'project_name': projectName,
+          'created_at': DateTime.now().toIso8601String(),
+        }),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> clearPendingCabinetAddRequest() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_pendingCabinetReqKey);
+    } catch (_) {}
+  }
+
   Future<Map<String, dynamic>> addCabinetByPhoto({
     required int projectId,
     required String photoUrl,
     String? userComment,
+    String? projectName,
   }) async {
+    if (projectId <= 0) {
+      throw const CabinetAddRequestException(
+          422, 'Выберите проект, в который нужно добавить шкаф');
+    }
+    final cleanPhotoUrl = photoUrl.trim();
+    if (cleanPhotoUrl.isEmpty || cleanPhotoUrl.length > 500) {
+      throw const CabinetAddRequestException(
+          422, 'Ссылка на файл недействительна: загрузите файл заново');
+    }
+    final cleanComment = userComment?.trim();
+    if (cleanComment != null && cleanComment.length > 1000) {
+      throw const CabinetAddRequestException(
+          422, 'Комментарий не должен превышать 1000 символов');
+    }
+
     try {
       final data = <String, dynamic>{
         'project_id': projectId,
-        'photo_url': photoUrl,
+        'photo_url': cleanPhotoUrl,
+        'user_comment':
+            (cleanComment != null && cleanComment.isNotEmpty) ? cleanComment : null,
       };
-      if (userComment != null && userComment.isNotEmpty) {
-        data['user_comment'] = userComment;
-      }
       final response = await _apiClient.dio.post(
         '/cabinets/add-by-photo',
         data: data,
       );
+      if (response.statusCode == 404 ||
+          (response.data is Map &&
+              (response.data['status'] == 404 ||
+                  response.data['error'] == 'Endpoint not found'))) {
+        throw const CabinetAddRequestException(
+            404, 'Сервис заявок на добавление ШУ недоступен');
+      }
       await _invalidateProjectCache();
-      return response.data;
+      int? requestId;
+      Map<String, dynamic> resultMap;
+      if (response.data is Map) {
+        resultMap = Map<String, dynamic>.from(response.data as Map);
+        final rawId = resultMap['request_id'];
+        requestId = rawId is int ? rawId : int.tryParse(rawId?.toString() ?? '');
+      } else {
+        resultMap = {'message': 'Заявка отправлена на рассмотрение'};
+      }
+      await savePendingCabinetAddRequest(
+        projectId: projectId,
+        requestId: requestId,
+        projectName: projectName,
+      );
+      return resultMap;
     } on DioException catch (e) {
       if (CancelToken.isCancel(e)) {
-        debugPrint('⏹️ [CabinetService] Download of doc  was cancelled');
         rethrow;
       }
-      throw _handleError(e);
+      final status = e.response?.statusCode;
+      final serverMsg = _extractErrorMessage(e.response?.data, '');
+      if (status == 401) {
+        throw const CabinetAddRequestException(
+            401, 'Для подачи заявки войдите в аккаунт (гостевой режим не подходит).');
+      }
+      if (status == 403) {
+        throw CabinetAddRequestException(
+            403,
+            serverMsg.isNotEmpty
+                ? serverMsg
+                : 'Вы не состоите в этом проекте');
+      }
+      if (status == 409) {
+        await savePendingCabinetAddRequest(
+          projectId: projectId,
+          projectName: projectName,
+        );
+        throw CabinetAddRequestException(
+            409,
+            serverMsg.isNotEmpty
+                ? serverMsg
+                : 'У вас уже есть необработанная заявка на добавление ШУ');
+      }
+      if (status == 422) {
+        throw CabinetAddRequestException(
+            422,
+            serverMsg.isNotEmpty
+                ? serverMsg
+                : 'Ссылка на файл недействительна: загрузите файл заново');
+      }
+      throw CabinetAddRequestException(status, _handleError(e));
     }
   }
 

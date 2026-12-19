@@ -15,6 +15,7 @@ import '../utils/warranty_helper.dart';
 import '../services/network_service.dart';
 import '../widgets/responsive_layout.dart';
 import '../widgets/draggable_floating_pill_overlay.dart';
+import '../widgets/add_cabinet_request_sheet.dart';
 
 class ShuListScreen extends StatefulWidget {
   final bool isTab;
@@ -713,18 +714,61 @@ class ShuListScreenState extends State<ShuListScreen>
                                               Padding(
                                                 padding: const EdgeInsets.only(
                                                     top: 6, bottom: 8, left: 4),
-                                                child: Text(
-                                                  'Объекты',
-                                                  style: Theme.of(context)
-                                                      .textTheme
-                                                      .titleSmall
-                                                      ?.copyWith(
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                        color: Theme.of(context)
-                                                            .colorScheme
-                                                            .onSurfaceVariant,
+                                                child: Row(
+                                                  children: [
+                                                    Text(
+                                                      'Объекты',
+                                                      style: Theme.of(context)
+                                                          .textTheme
+                                                          .titleSmall
+                                                          ?.copyWith(
+                                                            fontWeight:
+                                                                FontWeight.w700,
+                                                            color: Theme.of(
+                                                                    context)
+                                                                .colorScheme
+                                                                .onSurfaceVariant,
+                                                          ),
+                                                    ),
+                                                    const Spacer(),
+                                                    if (!_isSelectionMode)
+                                                      TextButton.icon(
+                                                        onPressed: () {
+                                                          showAddCabinetRequestSheet(
+                                                            context,
+                                                            projects: _projects,
+                                                            onSubmitted:
+                                                                refreshCabinets,
+                                                          );
+                                                        },
+                                                        style: TextButton.styleFrom(
+                                                          padding:
+                                                              const EdgeInsets
+                                                                  .symmetric(
+                                                            horizontal: 8,
+                                                            vertical: 4,
+                                                          ),
+                                                          minimumSize:
+                                                              Size.zero,
+                                                          tapTargetSize:
+                                                              MaterialTapTargetSize
+                                                                  .shrinkWrap,
+                                                        ),
+                                                        icon: const Icon(
+                                                          Icons
+                                                              .add_a_photo_outlined,
+                                                          size: 16,
+                                                        ),
+                                                        label: const Text(
+                                                          'ШУ по фото',
+                                                          style: TextStyle(
+                                                            fontSize: 12,
+                                                            fontWeight:
+                                                                FontWeight.w600,
+                                                          ),
+                                                        ),
                                                       ),
+                                                  ],
                                                 ),
                                               ),
                                               card,
