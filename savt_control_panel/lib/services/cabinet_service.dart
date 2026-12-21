@@ -20,6 +20,16 @@ class CabinetAddRequestException implements Exception {
   String toString() => message;
 }
 
+class CabinetLocationException implements Exception {
+  final int? statusCode;
+  final String message;
+
+  const CabinetLocationException(this.statusCode, this.message);
+
+  @override
+  String toString() => message;
+}
+
 class CabinetService {
   final ApiClient _apiClient;
   final OfflineService _offlineService;
@@ -185,6 +195,79 @@ class CabinetService {
         rethrow;
       }
       throw _handleError(e);
+    }
+  }
+
+  /// Сохраняет GPS-координаты шкафа (`PUT /cabinets/{cabinet_id}/location`).
+  /// Если координаты уже заданы другими значениями, выбрасывает `CabinetLocationException(409, ...)`.
+  Future<Map<String, dynamic>> setCabinetLocation(
+    int cabinetId, {
+    required double latitude,
+    required double longitude,
+  }) async {
+    if (!latitude.isFinite ||
+        latitude < -90.0 ||
+        latitude > 90.0 ||
+        !longitude.isFinite ||
+        longitude < -180.0 ||
+        longitude > 180.0) {
+      throw const CabinetLocationException(
+          422, 'Координаты вне допустимого диапазона');
+    }
+
+    try {
+      final response = await _apiClient.dio.put(
+        '/cabinets/$cabinetId/location',
+        data: <String, dynamic>{
+          'latitude': latitude,
+          'longitude': longitude,
+        },
+      );
+      final raw = response.data;
+      if (response.statusCode == 404 ||
+          (raw is Map &&
+              (raw['status'] == 404 || raw['error'] == 'Endpoint not found'))) {
+        throw const CabinetLocationException(404, 'Шкаф не найден');
+      }
+
+      if (raw is Map) {
+        final detail = Map<String, dynamic>.from(raw);
+        await _offlineService.saveCache('cabinet_detail_$cabinetId', detail);
+        return detail;
+      }
+
+      return <String, dynamic>{
+        'cabinet_id': cabinetId,
+        'latitude': latitude,
+        'longitude': longitude,
+      };
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) rethrow;
+      final status = e.response?.statusCode;
+      final serverMsg = _extractErrorMessage(e.response?.data, '');
+      if (status == 409) {
+        throw CabinetLocationException(
+          409,
+          serverMsg.isNotEmpty ? serverMsg : 'Местоположение ШУ уже указано',
+        );
+      }
+      if (status == 401) {
+        throw const CabinetLocationException(
+            401, 'Сессия истекла. Войдите заново.');
+      }
+      if (status == 403) {
+        throw CabinetLocationException(
+          403,
+          serverMsg.isNotEmpty ? serverMsg : 'Нет доступа к этому шкафу',
+        );
+      }
+      if (status == 422) {
+        throw CabinetLocationException(
+          422,
+          serverMsg.isNotEmpty ? serverMsg : 'Некорректные координаты',
+        );
+      }
+      throw CabinetLocationException(status, _handleError(e));
     }
   }
 

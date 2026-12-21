@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 import '../utils/app_notifications.dart';
+import '../utils/location_helper.dart';
+import '../services/cabinet_service.dart';
 import 'package:open_file/open_file.dart';
 import '../models/telemetry.dart';
 import '../services/file_save_helper.dart';
@@ -36,6 +38,7 @@ class _ShuDetailScreenState extends State<ShuDetailScreen>
   final Set<String> _downloadedFileNames = {};
   bool _isLoading = true;
   bool _loadingDocs = false;
+  bool _isSettingLocation = false;
 
 
   List<TelemetryAlarm> _telemetryAlarms = [];
@@ -313,6 +316,91 @@ class _ShuDetailScreenState extends State<ShuDetailScreen>
     AppNotifications.show(context, message);
   }
 
+  Future<void> _setCabinetLocation() async {
+    if (_isSettingLocation) return;
+    if (tokenStorage.isGuestMode) {
+      _showError('Для сохранения координат войдите в аккаунт');
+      return;
+    }
+
+    final cabinetId = int.tryParse(widget.shuId);
+    if (cabinetId == null) return;
+
+    setState(() => _isSettingLocation = true);
+    DeviceCoordinates coords;
+    try {
+      coords = await LocationHelper.getCurrentDeviceCoordinates();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isSettingLocation = false);
+        _showError(e.toString());
+      }
+      return;
+    }
+
+    if (!mounted) return;
+    setState(() => _isSettingLocation = false);
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Указать местоположение'),
+        content: Text(
+          'Определены координаты устройства:\n${coords.format()}\n\nСохранить их для этого шкафа? Изменить сохранённую точку позже сможет только администратор.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Сохранить'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _isSettingLocation = true);
+    try {
+      final updated = await cabinetService.setCabinetLocation(
+        cabinetId,
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+      );
+      if (!mounted) return;
+      setState(() {
+        _cabinetDetail = {
+          ...?_cabinetDetail,
+          ...updated,
+          'latitude': updated['latitude'] ?? coords.latitude,
+          'longitude': updated['longitude'] ?? coords.longitude,
+        };
+      });
+      _showSuccess('Местоположение шкафа сохранено');
+    } on CabinetLocationException catch (e) {
+      if (!mounted) return;
+      if (e.statusCode == 409) {
+        _showError(
+          '${e.message}. Изменить координаты может только администратор.',
+        );
+        await _loadDetail();
+      } else {
+        _showError(e.message);
+      }
+    } catch (e) {
+      if (mounted) {
+        _showError('Ошибка сохранения координат: $e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isSettingLocation = false);
+      }
+    }
+  }
+
   Future<void> _togglePinCabinet() async {
     if (_cabinetDetail == null) return;
     final isPinned = _cabinetDetail!['is_pinned'] == true ||
@@ -555,6 +643,7 @@ class _ShuDetailScreenState extends State<ShuDetailScreen>
         : int.tryParse(rawProjectId?.toString() ?? '');
     final projectName = _cabinetDetail?['project_name']?.toString();
     final hasProject = projectId != null && projectId > 0;
+    final coords = LocationHelper.extractCoordinates(_cabinetDetail);
     return AnimatedCard(
       index: 0,
       child: Column(
@@ -572,6 +661,8 @@ class _ShuDetailScreenState extends State<ShuDetailScreen>
                 : (hasProject ? 'Объект #$projectId' : 'Без объекта'),
             hasProject: hasProject,
           ),
+          const SizedBox(height: 16),
+          _buildLocationSection(theme, coords),
           if (_cabinetDetail?['project_id'] == null ||
               _cabinetDetail?['project_id'] == 0) ...[
             const SizedBox(height: 20),
@@ -594,6 +685,99 @@ class _ShuDetailScreenState extends State<ShuDetailScreen>
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  Widget _buildLocationSection(ThemeData theme, DeviceCoordinates? coords) {
+    if (coords == null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildInfoRow('Местоположение', 'Не указано'),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              icon: _isSettingLocation
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(Icons.my_location_rounded,
+                      color: theme.colorScheme.primary),
+              label: Text(
+                _isSettingLocation
+                    ? 'Определение координат...'
+                    : 'Указать местоположение',
+                style: TextStyle(
+                  color: theme.colorScheme.primary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                side: BorderSide(
+                    color: theme.colorScheme.primary.withValues(alpha: 0.6)),
+                padding: const EdgeInsets.symmetric(vertical: 13),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              onPressed: _isSettingLocation ? null : _setCabinetLocation,
+            ),
+          ),
+        ],
+      );
+    }
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => LocationHelper.openOnMap(coords.latitude, coords.longitude),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            SizedBox(
+              width: 140,
+              child: Text(
+                'Местоположение',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                  fontSize: 14,
+                ),
+              ),
+            ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    coords.format(),
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+                  Text(
+                    'Открыть на карте',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontSize: 11,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Icon(
+              Icons.location_on_outlined,
+              size: 18,
+              color: theme.colorScheme.primary,
+            ),
+          ],
+        ),
       ),
     );
   }
