@@ -18,6 +18,7 @@ import 'package:control_panel/services/reclamations_service.dart';
 import 'package:control_panel/services/user_events_service.dart';
 import 'package:control_panel/screens/favorites_screen.dart';
 import 'package:control_panel/screens/my_requests_screen.dart';
+import 'package:control_panel/widgets/gradient_scaffold.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -210,6 +211,68 @@ void main() {
     expect(find.text('Мои заявки'), findsNothing);
 
     // Drain timer
+    await tester.pump(const Duration(seconds: 9));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
+  testWidgets('Tap Projects nav button from QR scanner pops back on first tap', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: ControlPanelApp.navigatorKey,
+        navigatorObservers: [AppRouteObserver.instance],
+        builder: (context, child) => PersistentAppShell(child: child!),
+        initialRoute: '/home',
+        onGenerateInitialRoutes: (initialRoute) {
+          return [
+            MaterialPageRoute(
+              settings: const RouteSettings(name: '/home'),
+              builder: (_) => MainNavigationContainer(
+                key: MainNavigationContainer.globalKey,
+                initialTab: 0,
+              ),
+            ),
+          ];
+        },
+        routes: {
+          '/qr-scanner': (_) => const GradientScaffold(
+                isScannerActive: true,
+                appBarTitle: 'Добавить проект',
+                body: Center(child: Text('Экран сканера QR')),
+              ),
+        },
+      ),
+    );
+
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // Нажимаем на центральную кнопку камеры / QR-сканера
+    await tester.tap(find.byIcon(Icons.qr_code_scanner));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('Экран сканера QR'), findsOneWidget);
+    expect(AppNavState.instance.isScannerActive, isTrue);
+    expect(find.byIcon(Icons.dashboard_outlined), findsOneWidget);
+
+    // Первый тап по иконке вкладки "Мои объекты" (индекс 0) должен сразу закрыть сканер
+    await tester.tap(find.byIcon(Icons.dashboard_outlined));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.text('Экран сканера QR'), findsNothing);
+    expect(AppNavState.instance.isScannerActive, isFalse);
+    expect(MainNavigationContainer.globalKey.currentState?.currentIndex, equals(0));
+    expect(find.text('Мои объекты'), findsWidgets);
+
     await tester.pump(const Duration(seconds: 9));
     await tester.pumpWidget(const SizedBox());
     await tester.pump();

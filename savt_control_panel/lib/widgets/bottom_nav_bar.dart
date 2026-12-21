@@ -663,22 +663,28 @@ class AppBottomNavBar extends StatelessWidget {
 
     if (state != null && state.mounted) {
       final isSameTab = state.currentIndex == index;
-      if (isSameTab) {
-        // Если нажата та же вкладка (например, "Чат" при открытом фото):
-        // Закрываем просмотр фото, плавно возвращая в чат, без сброса страницы
-        if (FullscreenImageViewer.activeRoute != null &&
-            FullscreenImageViewer.activeRoute!.isActive) {
-          nav?.pop();
-          return;
-        }
+      final hasOverlayRoute = nav != null && nav.canPop();
+
+      if (isSameTab &&
+          FullscreenImageViewer.activeRoute != null &&
+          FullscreenImageViewer.activeRoute!.isActive) {
+        nav?.pop();
+        return;
+      }
+
+      if (isSameTab &&
+          !AppNavState.instance.isScannerActive &&
+          !hasOverlayRoute) {
         AppNavState.instance.setTab(index);
         state.setTab(index);
         return;
       }
 
-      // Переход на ДРУГУЮ вкладку: мгновенно убираем просмотр фото без Hero и задержек
+      // Переход с любого вторичного экрана (включая QR-сканер) на выбранную вкладку
+      // срабатывает с первого нажатия, даже если до этого была открыта та же вкладка.
       FullscreenImageViewer.dismissImmediately();
-      if (nav != null && nav.canPop()) {
+      state.setTab(index);
+      if (hasOverlayRoute) {
         nav.popUntil((route) =>
             route.isFirst ||
             route.settings.name == '/home' ||
@@ -688,7 +694,6 @@ class AppBottomNavBar extends StatelessWidget {
             route.settings.name == '/profile' ||
             route.settings.name == '/about-us');
       }
-      state.setTab(index);
       AppNavState.instance.setTab(index);
       Future.delayed(const Duration(milliseconds: 400), () {
         FullscreenImageViewer.skipHeroAnimation = false;
