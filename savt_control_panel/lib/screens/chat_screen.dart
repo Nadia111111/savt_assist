@@ -355,7 +355,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _suppressKeyboardForAttachmentFlow() {
     _focusNode.canRequestFocus = false;
-    _focusNode.unfocus();
+    _focusNode.unfocus(disposition: UnfocusDisposition.previouslyFocusedChild);
     FocusManager.instance.primaryFocus?.unfocus();
     SystemChannels.textInput
         .invokeMethod<void>('TextInput.hide')
@@ -2647,15 +2647,16 @@ Future<void> _deleteSelectedMessages() async {
     );
   }
 
-  void _onMessageAction(ChatMessage msg) {
+  Future<void> _onMessageAction(ChatMessage msg) async {
+    _suppressKeyboardForAttachmentFlow();
     final quickEmojis = ['👍', '❤️', '🔥', '😂', '😮', '😢', '👏', '🎉'];
-    showModalBottomSheet(
+    final action = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: Theme.of(context).colorScheme.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (context) => SafeArea(
+      builder: (sheetContext) => SafeArea(
         child: Wrap(
           children: [
             if (NetworkService.isOnline)
@@ -2669,7 +2670,7 @@ Future<void> _deleteSelectedMessages() async {
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.bold,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        color: Theme.of(sheetContext).colorScheme.onSurfaceVariant,
                       ),
                     ),
                     const SizedBox(height: 8),
@@ -2684,7 +2685,7 @@ Future<void> _deleteSelectedMessages() async {
                           
                           return GestureDetector(
                             onTap: () {
-                              Navigator.pop(context);
+                              Navigator.pop(sheetContext);
                               _toggleReaction(msg, emoji);
                             },
                             child: Container(
@@ -2692,11 +2693,11 @@ Future<void> _deleteSelectedMessages() async {
                               padding: const EdgeInsets.all(8),
                               decoration: BoxDecoration(
                                 color: isSelected 
-                                    ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.15) 
+                                    ? Theme.of(sheetContext).colorScheme.primary.withValues(alpha: 0.15) 
                                     : Colors.transparent,
                                 shape: BoxShape.circle,
                                 border: isSelected 
-                                    ? Border.all(color: Theme.of(context).colorScheme.primary, width: 1.5) 
+                                    ? Border.all(color: Theme.of(sheetContext).colorScheme.primary, width: 1.5) 
                                     : null,
                               ),
                               child: Center(
@@ -2719,12 +2720,11 @@ Future<void> _deleteSelectedMessages() async {
                 leading: const Icon(Icons.reply),
                 title: const Text('Ответить'),
                 onTap: () {
-                  Navigator.pop(context);
                   setState(() {
                     _replyTo = msg;
                     _editingMessage = null;
-                    _focusMessageInput();
                   });
+                  Navigator.pop(sheetContext, 'reply');
                 },
               ),
               Builder(
@@ -2734,7 +2734,7 @@ Future<void> _deleteSelectedMessages() async {
                     leading: Icon(isPinned ? Icons.pin_drop_outlined : Icons.pin_drop),
                     title: Text(isPinned ? 'Открепить' : 'Закрепить'),
                     onTap: () {
-                      Navigator.pop(context);
+                      Navigator.pop(sheetContext);
                       if (isPinned) {
                         _unpinMessage(msg);
                       } else {
@@ -2750,7 +2750,7 @@ Future<void> _deleteSelectedMessages() async {
                 leading: const Icon(Icons.copy),
                 title: const Text('Копировать текст'),
                 onTap: () {
-                  Navigator.pop(context);
+                  Navigator.pop(sheetContext);
                   final textToCopy = msg.text.isNotEmpty ? msg.text : (msg.transcription ?? '');
                   Clipboard.setData(ClipboardData(text: textToCopy));
                   AppNotifications.show(
@@ -2765,13 +2765,12 @@ Future<void> _deleteSelectedMessages() async {
                 leading: const Icon(Icons.edit),
                 title: const Text('Изменить'),
                 onTap: () {
-                  Navigator.pop(context);
                   setState(() {
                     _editingMessage = msg;
                     _replyTo = null;
                     _messageController.text = msg.text;
-                    _focusMessageInput();
                   });
+                  Navigator.pop(sheetContext, 'edit');
                 },
               ),
             if (!msg.isPending && msg.isOwn)
@@ -2779,7 +2778,7 @@ Future<void> _deleteSelectedMessages() async {
                 leading: const Icon(Icons.check_circle_outline),
                 title: const Text('Выбрать'),
                 onTap: () {
-                  Navigator.pop(context);
+                  Navigator.pop(sheetContext);
                   _enterSelectionMode(msg.id);
                 },
               ),
@@ -2788,7 +2787,7 @@ Future<void> _deleteSelectedMessages() async {
                 leading: const Icon(Icons.cancel, color: Colors.red),
                 title: const Text('Отменить отправку', style: TextStyle(color: Colors.red)),
                 onTap: () {
-                  Navigator.pop(context);
+                  Navigator.pop(sheetContext);
                   _cancelPendingMessage(msg.id);
                 },
               )
@@ -2797,7 +2796,7 @@ Future<void> _deleteSelectedMessages() async {
                 leading: const Icon(Icons.delete, color: Colors.red),
                 title: const Text('Удалить', style: TextStyle(color: Colors.red)),
                 onTap: () {
-                  Navigator.pop(context);
+                  Navigator.pop(sheetContext);
                   _confirmDeleteSingleMessage(msg);
                 },
               ),
@@ -2805,6 +2804,14 @@ Future<void> _deleteSelectedMessages() async {
         ),
       ),
     );
+    if (!mounted) return;
+    if (action == 'reply' || action == 'edit') {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _focusMessageInput();
+        }
+      });
+    }
   }
 
   Future<void> _confirmDeleteSingleMessage(ChatMessage msg) async {
@@ -3258,7 +3265,11 @@ Future<void> _deleteSelectedMessages() async {
                                        setState(() {
                                          _replyTo = msg;
                                          _editingMessage = null;
-                                         _focusMessageInput();
+                                       });
+                                       WidgetsBinding.instance.addPostFrameCallback((_) {
+                                         if (mounted) {
+                                           _focusMessageInput();
+                                         }
                                        });
                                      },
                                      child: KeyedSubtree(
@@ -3284,6 +3295,7 @@ Future<void> _deleteSelectedMessages() async {
                        ),
 _buildSelectionActionBar(theme),
                       SafeArea(
+                        key: const ValueKey('chat_input_safe_area'),
                         bottom: true,
                         top: false,
                         left: false,
@@ -3295,65 +3307,68 @@ _buildSelectionActionBar(theme),
                 if (_showScrollToBottom)
                   Positioned(
                     bottom: 76,
-                    right: 16,
-                    child: GestureDetector(
-                      onTap: () {
-                        _scrollController.animateTo(
-                          0.0,
-                          duration: const Duration(milliseconds: 300),
-                          curve: Curves.easeOut,
-                        );
-                        setState(() {
-                          _unreadMessagesCount = 0;
-                        });
-                      },
-                      child: Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.surface,
-                          shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.2),
-                              blurRadius: 8,
-                              offset: const Offset(0, 3),
-                            ),
-                          ],
-                        ),
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            Icon(Icons.keyboard_arrow_down, color: theme.colorScheme.primary, size: 28),
-                            if (_unreadMessagesCount > 0)
-                              Positioned(
-                                top: 0,
-                                right: 0,
-                                child: Container(
-                                  padding: const EdgeInsets.all(4),
-                                  decoration: const BoxDecoration(
-                                    color: Colors.red,
-                                    shape: BoxShape.circle,
-                                  ),
-                                  constraints: const BoxConstraints(
-                                    minWidth: 16,
-                                    minHeight: 16,
-                                  ),
-                                  child: Center(
-                                    child: Text(
-                                      '$_unreadMessagesCount',
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 9,
-                                        fontWeight: FontWeight.bold,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: GestureDetector(
+                        onTap: () {
+                          _scrollController.animateTo(
+                            0.0,
+                            duration: const Duration(milliseconds: 300),
+                            curve: Curves.easeOut,
+                          );
+                          setState(() {
+                            _unreadMessagesCount = 0;
+                          });
+                        },
+                        child: Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.surface,
+                            shape: BoxShape.circle,
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.2),
+                                blurRadius: 8,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              Icon(Icons.keyboard_arrow_down, color: theme.colorScheme.primary, size: 28),
+                              if (_unreadMessagesCount > 0)
+                                Positioned(
+                                  top: 0,
+                                  right: 0,
+                                  child: Container(
+                                    padding: const EdgeInsets.all(4),
+                                    decoration: const BoxDecoration(
+                                      color: Colors.red,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    constraints: const BoxConstraints(
+                                      minWidth: 16,
+                                      minHeight: 16,
+                                    ),
+                                    child: Center(
+                                      child: Text(
+                                        '$_unreadMessagesCount',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 9,
+                                          fontWeight: FontWeight.bold,
+                                        ),
                                       ),
                                     ),
                                   ),
                                 ),
-                              ),
-                          ],
-                        ),
-                      ).animate().scale(duration: const Duration(milliseconds: 150)),
+                            ],
+                          ),
+                        ).animate().scale(duration: const Duration(milliseconds: 150)),
+                      ),
                     ),
                   ),
               ],
@@ -4472,6 +4487,7 @@ const Spacer(),
       mainAxisSize: MainAxisSize.min,
       children: [
         ValueListenableBuilder<bool>(
+          key: const ValueKey('chat_offline_banner'),
           valueListenable: NetworkService.isOnlineNotifier,
           builder: (context, isOnline, child) {
             if (isOnline) return const SizedBox.shrink();
@@ -4495,6 +4511,7 @@ const Spacer(),
         ),
         if (_replyTo != null || _editingMessage != null)
           Container(
+            key: const ValueKey('chat_reply_edit_banner'),
             padding: EdgeInsets.symmetric(horizontal: padding, vertical: 8),
             color: theme.colorScheme.surfaceContainerHighest,
             child: Row(
@@ -4544,6 +4561,7 @@ const Spacer(),
             ),
           ),
         Container(
+          key: const ValueKey('chat_input_bar'),
           padding: EdgeInsets.symmetric(horizontal: padding, vertical: 8),
           decoration: BoxDecoration(
             color: theme.colorScheme.surface,

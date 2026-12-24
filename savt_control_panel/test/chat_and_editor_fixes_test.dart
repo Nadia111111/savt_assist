@@ -785,4 +785,58 @@ void main() {
     expect(sendVoicePostCount, 1);
     expect(find.byType(VoiceMessagePlayer), findsOneWidget);
   });
+
+  testWidgets('ChatScreen message action sheet suppresses keyboard on reaction/pin and keeps focus on Reply',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: ChatScreen(chatId: '102')));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final msgFinder = find.text('Открыть на карте');
+    expect(msgFinder, findsOneWidget);
+
+    EditableText inputEditable() =>
+        tester.widget<EditableText>(find.byType(EditableText).first);
+
+    // 1. Открываем меню действий и ставим реакцию — клавиатура не должна открываться
+    await tester.longPress(msgFinder);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Ответить'), findsOneWidget);
+    await tester.tap(find.text('👍'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(inputEditable().focusNode.hasFocus, isFalse);
+
+    // 2. Открываем меню действий и нажимаем «Ответить» — поле ввода получает и удерживает фокус
+    await tester.longPress(msgFinder);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(find.text('Ответить'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text('В ответ на'), findsOneWidget);
+    expect(inputEditable().focusNode.hasFocus, isTrue);
+
+    // 3. Свайп влево по сообщению тоже удерживает фокус на поле ввода
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    await tester.drag(msgFinder, const Offset(-100, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('В ответ на'), findsOneWidget);
+    expect(inputEditable().focusNode.hasFocus, isTrue);
+  });
 }

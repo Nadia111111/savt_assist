@@ -103,6 +103,7 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
       if (byteData != null) {
         final pngBytes = byteData.buffer.asUint8List();
         if (mounted) {
+          AppNavState.instance.removeConfig(this);
           Navigator.pop(context, pngBytes);
         }
       }

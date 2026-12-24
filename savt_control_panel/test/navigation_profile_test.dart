@@ -333,4 +333,62 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
   });
+
+  testWidgets('BottomNavBar keeps height with 3-button Android viewPadding when viewInsets opens',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.viewPadding = const FakeViewPadding(bottom: 48.0);
+    tester.view.padding = const FakeViewPadding(bottom: 48.0);
+    tester.view.viewInsets = FakeViewPadding.zero;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      tester.view.resetViewPadding();
+      tester.view.resetPadding();
+      tester.view.resetViewInsets();
+    });
+
+    AppNavState.instance.setRouteExcluded(false);
+    AppNavState.instance.setVisible(true);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => PersistentAppShell(child: child!),
+        home: const GradientScaffold(
+          currentNavIndex: 2,
+          appBarTitle: 'Чат',
+          body: SizedBox.expand(
+            key: ValueKey('chat_body_3btn'),
+            child: Center(child: Text('Контент')),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    final closedRect = tester.getRect(find.byType(BottomNavBar));
+    expect(closedRect.top, equals(800.0 - BottomNavBar.barHeight - 48.0));
+    expect(closedRect.height, equals(BottomNavBar.barHeight + 48.0));
+
+    // На 3-кнопочном Android при открытии клавиатуры / системном пикере padding.bottom падает до 0,
+    // но viewPadding.bottom сохраняется = 48. Панель не должна прыгать.
+    tester.view.padding = FakeViewPadding.zero;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300.0);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    final openRect = tester.getRect(find.byType(BottomNavBar));
+    expect(openRect.top, equals(closedRect.top));
+    expect(openRect.height, equals(closedRect.height));
+    expect(
+      tester.getBottomLeft(find.byKey(const ValueKey('chat_body_3btn'))).dy,
+      equals(500.0),
+    );
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
 }

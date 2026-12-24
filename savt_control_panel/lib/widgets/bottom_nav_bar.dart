@@ -100,6 +100,7 @@ class _BottomNavBarState extends State<BottomNavBar> {
       ),
       child: SafeArea(
         top: false,
+        maintainBottomViewPadding: true,
         child: Container(
           height: BottomNavBar.barHeight,
           padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -633,7 +634,7 @@ class PersistentAppShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final mq = MediaQuery.of(context);
-    final navBarTotalHeight = BottomNavBar.barHeight + mq.padding.bottom;
+    final navBarTotalHeight = BottomNavBar.barHeight + mq.viewPadding.bottom;
 
     return AnimatedBuilder(
       animation: AppNavState.instance,

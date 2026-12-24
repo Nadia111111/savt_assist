@@ -89,6 +89,7 @@ class _PhotoPreviewScreenState extends State<PhotoPreviewScreen> {
   }
 
   void _confirmSend() {
+    AppNavState.instance.removeConfig(this);
     final name = _isEdited
         ? 'edited_${DateTime.now().millisecondsSinceEpoch}.png'
         : widget.fileName;
@@ -115,7 +116,10 @@ class _PhotoPreviewScreenState extends State<PhotoPreviewScreen> {
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white),
           tooltip: 'Отменить',
-          onPressed: () => Navigator.pop(context, null),
+          onPressed: () {
+            AppNavState.instance.removeConfig(this);
+            Navigator.pop(context, null);
+          },
         ),
         title: const Text(
           'Отправка фото',
