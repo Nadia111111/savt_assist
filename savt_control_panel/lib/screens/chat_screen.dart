@@ -117,6 +117,13 @@ class _ChatScreenState extends State<ChatScreen> {
   String _botTypingName = 'Ася';
   Timer? _botTypingTimeoutTimer;
   static const Duration _botTypingSafetyTimeout = Duration(seconds: 90);
+  String? _peerTypingName;
+  int? _peerTypingUserId;
+  Timer? _peerTypingTimeoutTimer;
+  static const Duration _peerTypingSafetyTimeout = Duration(seconds: 8);
+  bool _isMeTyping = false;
+  DateTime? _lastTypingSentAt;
+  Timer? _myTypingIdleTimer;
   void Function(Map<String, dynamic> data)? _prevOnChatUpdated;
 
   bool get _isSendingBlockedByBot => _isBotTyping && _isBotActive;
@@ -179,6 +186,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _initChatRoomEvents() {
     userEventsService.onBotTyping = _handleBotTypingEvent;
+    userEventsService.onChatTyping = _handleChatTypingEvent;
     userEventsService.onChatRoomEvent = (chatId, event) {
       if (chatId != _realChatId || !mounted) return;
       final type = event['type']?.toString();
@@ -227,6 +235,83 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  void _handleChatTypingEvent(ChatTypingEvent event) {
+    if (!mounted || event.chatId != _realChatId) return;
+    // Свои события отфильтровываем по user_id
+    if (event.userId != null && _myUserId != null && event.userId == _myUserId) {
+      return;
+    }
+
+    if (event.isBot) {
+      _handleBotTypingEvent(
+        BotTypingEvent(
+          chatId: event.chatId,
+          active: event.active,
+          senderName: event.senderName,
+        ),
+      );
+      return;
+    }
+
+    _peerTypingTimeoutTimer?.cancel();
+    if (event.active) {
+      setState(() {
+        _peerTypingName = event.senderName;
+        _peerTypingUserId = event.userId;
+      });
+      _peerTypingTimeoutTimer = Timer(_peerTypingSafetyTimeout, () {
+        if (mounted && _peerTypingName != null) {
+          setState(() {
+            _peerTypingName = null;
+            _peerTypingUserId = null;
+          });
+        }
+      });
+    } else if (_peerTypingName != null &&
+        (_peerTypingUserId == null ||
+            event.userId == null ||
+            _peerTypingUserId == event.userId)) {
+      setState(() {
+        _peerTypingName = null;
+        _peerTypingUserId = null;
+      });
+    }
+  }
+
+  void _notifyTyping(bool active) {
+    if (_realChatId <= 0 || _isChatArchived) return;
+    if (active) {
+      _myTypingIdleTimer?.cancel();
+      _myTypingIdleTimer = Timer(const Duration(seconds: 4), () {
+        _notifyTyping(false);
+      });
+      final now = DateTime.now();
+      if (_isMeTyping &&
+          _lastTypingSentAt != null &&
+          now.difference(_lastTypingSentAt!) < const Duration(seconds: 2)) {
+        return;
+      }
+      _isMeTyping = true;
+      _lastTypingSentAt = now;
+      final sentOverWs =
+          userEventsService.sendChatTypingFrame(_realChatId, active: true);
+      if (!sentOverWs) {
+        chatService.sendTyping(_realChatId, active: true);
+      }
+    } else {
+      _myTypingIdleTimer?.cancel();
+      _myTypingIdleTimer = null;
+      if (!_isMeTyping) return;
+      _isMeTyping = false;
+      _lastTypingSentAt = null;
+      final sentOverWs =
+          userEventsService.sendChatTypingFrame(_realChatId, active: false);
+      if (!sentOverWs) {
+        chatService.sendTyping(_realChatId, active: false);
+      }
+    }
+  }
+
   Future<void> _pollOnceAfterEvent() async {
     if (_realChatId <= 0 || !mounted) return;
     try {
@@ -252,8 +337,17 @@ class _ChatScreenState extends State<ChatScreen> {
         }
       }
       if (newMessages.isNotEmpty && mounted) {
+        final clearPeerTyping = _peerTypingName != null &&
+            newMessages.any((m) =>
+                !m.isOwn &&
+                (_peerTypingUserId == null || m.senderId == _peerTypingUserId));
         setState(() {
           _messages.insertAll(0, newMessages);
+          if (clearPeerTyping) {
+            _peerTypingName = null;
+            _peerTypingUserId = null;
+            _peerTypingTimeoutTimer?.cancel();
+          }
         });
       }
     } catch (_) {}
@@ -855,7 +949,11 @@ class _ChatScreenState extends State<ChatScreen> {
     _messageKeys.clear();
     _pollingTimer?.cancel();
     _botTypingTimeoutTimer?.cancel();
+    _peerTypingTimeoutTimer?.cancel();
+    _myTypingIdleTimer?.cancel();
+    _notifyTyping(false);
     userEventsService.onBotTyping = null;
+    userEventsService.onChatTyping = null;
     userEventsService.onChatRoomEvent = null;
     userEventsService.onChatUpdated = _prevOnChatUpdated;
     userEventsService.stopChatRoom();
@@ -1172,6 +1270,7 @@ Future<void> _deleteSelectedMessages() async {
 
     final text = _messageController.text.trim();
     if (text.isEmpty && _editingMessage == null) return;
+    _notifyTyping(false);
     if (text.length > 4000) {
       _showError('Длина сообщения не должна превышать 4000 символов');
       return;
@@ -2919,7 +3018,9 @@ Future<void> _deleteSelectedMessages() async {
                       Text(
                         _isBotTyping
                             ? '$_botTypingName думает…'
-                            : 'показать материалы',
+                            : (_peerTypingName != null
+                                ? '$_peerTypingName печатает…'
+                                : 'показать материалы'),
                         style: const TextStyle(fontSize: 11, color: Colors.white70),
                       ),
                     ],
@@ -3170,7 +3271,12 @@ Future<void> _deleteSelectedMessages() async {
                       ),
                     ),
                     if (_isBotTyping)
-                      BotTypingIndicator(senderName: _botTypingName),
+                      BotTypingIndicator(senderName: _botTypingName)
+                    else if (_peerTypingName != null)
+                      BotTypingIndicator(
+                        senderName: _peerTypingName!,
+                        actionVerb: 'печатает…',
+                      ),
                      if (_isLoading)
                        const Padding(
                          padding: EdgeInsets.all(8.0),
@@ -4555,7 +4661,10 @@ const Spacer(),
                                     maxLength: 4000,
                                     buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
                                     keyboardType: TextInputType.multiline,
-                                    onChanged: (val) => setState(() {}),
+                                    onChanged: (val) {
+                                      setState(() {});
+                                      _notifyTyping(val.trim().isNotEmpty);
+                                    },
                                     contentInsertionConfiguration: ContentInsertionConfiguration(
                                       allowedMimeTypes: const <String>[
                                         'image/png',

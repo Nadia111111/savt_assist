@@ -34,6 +34,64 @@ class TicketResponse {
   bool get isForbidden => status == TicketStatus.forbidden;
 }
 
+class ChatTypingEvent {
+  final int chatId;
+  final bool active;
+  final int? userId;
+  final String senderName;
+  final String senderRole;
+
+  const ChatTypingEvent({
+    required this.chatId,
+    required this.active,
+    this.userId,
+    required this.senderName,
+    required this.senderRole,
+  });
+
+  bool get isBot => senderRole == 'bot';
+  String get actionVerb => isBot ? 'думает…' : 'печатает…';
+  String get displayText => '$senderName $actionVerb';
+
+  static ChatTypingEvent? tryParse(
+    Map<String, dynamic> event, {
+    int? fallbackChatId,
+  }) {
+    final type = event['type']?.toString();
+    if (type != 'chat.typing' && type != 'bot.typing') return null;
+    final rawChatId = event['chat_id'];
+    final parsedChatId = rawChatId is num
+        ? rawChatId.toInt()
+        : int.tryParse(rawChatId?.toString() ?? '') ?? fallbackChatId;
+    if (parsedChatId == null || parsedChatId <= 0) return null;
+
+    final data = event['data'];
+    final bool active = data is Map &&
+        (data['active'] == true ||
+            data['active']?.toString().toLowerCase() == 'true');
+    final rawUserId = data is Map ? data['user_id'] : null;
+    final int? userId = rawUserId is num
+        ? rawUserId.toInt()
+        : int.tryParse(rawUserId?.toString() ?? '');
+    final rawRole = data is Map ? data['sender_role']?.toString().trim() : null;
+    final String senderRole = type == 'bot.typing'
+        ? 'bot'
+        : ((rawRole != null && rawRole.isNotEmpty) ? rawRole : 'operator');
+    final rawName = data is Map ? data['sender_name']?.toString().trim() : null;
+    final String defaultName = senderRole == 'bot' ? 'Ася' : 'Оператор';
+    final senderName =
+        (rawName != null && rawName.isNotEmpty) ? rawName : defaultName;
+
+    return ChatTypingEvent(
+      chatId: parsedChatId,
+      active: active,
+      userId: userId,
+      senderName: senderName,
+      senderRole: senderRole,
+    );
+  }
+}
+
 class BotTypingEvent {
   final int chatId;
   final bool active;
@@ -283,6 +341,8 @@ class UserEventsService {
   bool get isChatsAccessRevoked => _isChatsAccessRevoked;
 
   void Function(Map<String, dynamic> data)? onChatUpdated;
+  void Function(ChatTypingEvent event)? onChatListTyping;
+  void Function()? onChatsDisconnected;
 
   // === КОНКРЕТНЫЙ ЧАТ WS (/user-events/chats/{chat_id}) ===
 
@@ -294,6 +354,7 @@ class UserEventsService {
   int? _activeChatRoomId;
 
   void Function(BotTypingEvent event)? onBotTyping;
+  void Function(ChatTypingEvent event)? onChatTyping;
   void Function(int chatId, Map<String, dynamic> event)? onChatRoomEvent;
 
   Future<void> startChats() async {
@@ -311,6 +372,7 @@ class UserEventsService {
     _chatsReconnectTimer = null;
     await _chatsChannel?.sink.close();
     _chatsChannel = null;
+    onChatsDisconnected?.call();
   }
 
   void _resetChatsPingTimer() {
@@ -376,6 +438,13 @@ class UserEventsService {
               debugPrint('✅ [UserEvents:chats] connected');
               return;
             }
+            if (type == 'chat.typing' || type == 'bot.typing') {
+              final parsed = ChatTypingEvent.tryParse(event);
+              if (parsed != null) {
+                onChatListTyping?.call(parsed);
+              }
+              return;
+            }
             if (type == 'chat.updated' || type == 'chat_updated') {
               debugPrint('🔄 [UserEvents:chats] chat.updated: ${event['data']}');
               final data = event['data'];
@@ -417,6 +486,7 @@ class UserEventsService {
     _chatsChannel = null;
     _chatsPingTimer?.cancel();
     _chatsPingTimer = null;
+    onChatsDisconnected?.call();
     final closeCode = channel.closeCode;
     debugPrint('ℹ️ [UserEvents:chats] Обработка разрыва соединения (closeCode=$closeCode)');
     if (closeCode == 4401 || closeCode == 4403) {
@@ -460,6 +530,43 @@ class UserEventsService {
     await _connectChatRoom(chatId);
   }
 
+  /// Отправляет фрейм `{"type": "typing", "active": active}` в открытый сокет чата.
+  /// Возвращает `true`, если фрейм поставлен в очередь отправки.
+  bool sendChatTypingFrame(int chatId, {required bool active}) {
+    final ch = _chatRoomChannel;
+    if (ch == null || _activeChatRoomId != chatId || _isChatRoomIntentionallyClosed) {
+      return false;
+    }
+    try {
+      ch.sink.add(jsonEncode({'type': 'typing', 'active': active}));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _emitRoomTypingReset(int chatId) {
+    onBotTyping?.call(
+      BotTypingEvent(chatId: chatId, active: false, senderName: 'Ася'),
+    );
+    onChatTyping?.call(
+      ChatTypingEvent(
+        chatId: chatId,
+        active: false,
+        senderName: 'Ася',
+        senderRole: 'bot',
+      ),
+    );
+    onChatTyping?.call(
+      ChatTypingEvent(
+        chatId: chatId,
+        active: false,
+        senderName: 'Оператор',
+        senderRole: 'operator',
+      ),
+    );
+  }
+
   Future<void> stopChatRoom() async {
     final prevChatId = _activeChatRoomId;
     _isChatRoomIntentionallyClosed = true;
@@ -471,9 +578,7 @@ class UserEventsService {
     await _chatRoomChannel?.sink.close();
     _chatRoomChannel = null;
     if (prevChatId != null && prevChatId > 0) {
-      onBotTyping?.call(
-        BotTypingEvent(chatId: prevChatId, active: false, senderName: 'Ася'),
-      );
+      _emitRoomTypingReset(prevChatId);
     }
   }
 
@@ -485,9 +590,7 @@ class UserEventsService {
         final ch = _chatRoomChannel;
         _chatRoomChannel = null;
         ch?.sink.close();
-        onBotTyping?.call(
-          BotTypingEvent(chatId: chatId, active: false, senderName: 'Ася'),
-        );
+        _emitRoomTypingReset(chatId);
         _scheduleChatRoomReconnect();
       }
     });
@@ -512,9 +615,7 @@ class UserEventsService {
         _isChatRoomAccessRevoked = true;
         _chatRoomReconnectTimer?.cancel();
         _chatRoomReconnectTimer = null;
-        onBotTyping?.call(
-          BotTypingEvent(chatId: chatId, active: false, senderName: 'Ася'),
-        );
+        _emitRoomTypingReset(chatId);
         return;
       }
       if (!ticketRes.isSuccess) {
@@ -546,11 +647,18 @@ class UserEventsService {
               debugPrint('✅ [UserEvents:chatRoom] connected chat=$chatId');
               return;
             }
-            if (type == 'bot.typing') {
-              final parsed =
-                  BotTypingEvent.tryParse(event, fallbackChatId: chatId);
-              if (parsed != null) {
-                onBotTyping?.call(parsed);
+            if (type == 'chat.typing' || type == 'bot.typing') {
+              final chatTyping =
+                  ChatTypingEvent.tryParse(event, fallbackChatId: chatId);
+              if (chatTyping != null) {
+                onChatTyping?.call(chatTyping);
+              }
+              if (type == 'bot.typing') {
+                final parsed =
+                    BotTypingEvent.tryParse(event, fallbackChatId: chatId);
+                if (parsed != null) {
+                  onBotTyping?.call(parsed);
+                }
               }
               return;
             }
@@ -575,9 +683,7 @@ class UserEventsService {
       );
     } on Exception catch (e) {
       debugPrint('❌ [UserEvents:chatRoom] connect error: $e');
-      onBotTyping?.call(
-        BotTypingEvent(chatId: chatId, active: false, senderName: 'Ася'),
-      );
+      _emitRoomTypingReset(chatId);
       if (!_isChatRoomIntentionallyClosed && !_isChatRoomAccessRevoked) {
         _scheduleChatRoomReconnect();
       }
@@ -589,10 +695,8 @@ class UserEventsService {
     _chatRoomChannel = null;
     _chatRoomPingTimer?.cancel();
     _chatRoomPingTimer = null;
-    // При разрыве WebSocket сбрасываем локальный индикатор bot.typing
-    onBotTyping?.call(
-      BotTypingEvent(chatId: chatId, active: false, senderName: 'Ася'),
-    );
+    // При разрыве WebSocket сбрасываем локальные индикаторы typing
+    _emitRoomTypingReset(chatId);
 
     final closeCode = channel.closeCode;
     if (closeCode == 4401 || closeCode == 4403) {

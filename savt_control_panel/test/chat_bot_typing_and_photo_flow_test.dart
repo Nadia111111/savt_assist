@@ -49,6 +49,56 @@ void main() {
     });
   });
 
+  group('Unified ChatTypingEvent parsing', () {
+    test('Parses operator chat.typing event with user_id and sender_role', () {
+      final parsed = ChatTypingEvent.tryParse({
+        'type': 'chat.typing',
+        'chat_id': 11,
+        'data': {
+          'active': true,
+          'user_id': 42,
+          'sender_name': 'Иван Иванов',
+          'sender_role': 'operator',
+        },
+      });
+      expect(parsed, isNotNull);
+      expect(parsed!.chatId, equals(11));
+      expect(parsed.active, isTrue);
+      expect(parsed.userId, equals(42));
+      expect(parsed.senderName, equals('Иван Иванов'));
+      expect(parsed.senderRole, equals('operator'));
+      expect(parsed.isBot, isFalse);
+      expect(parsed.displayText, equals('Иван Иванов печатает…'));
+    });
+
+    test('Parses bot chat.typing and legacy bot.typing as Ася думает…', () {
+      final unified = ChatTypingEvent.tryParse({
+        'type': 'chat.typing',
+        'chat_id': 7,
+        'data': {
+          'active': true,
+          'user_id': null,
+          'sender_name': 'Ася',
+          'sender_role': 'bot',
+        },
+      });
+      expect(unified, isNotNull);
+      expect(unified!.userId, isNull);
+      expect(unified.isBot, isTrue);
+      expect(unified.displayText, equals('Ася думает…'));
+
+      final legacy = ChatTypingEvent.tryParse({
+        'type': 'bot.typing',
+        'chat_id': 7,
+        'data': {'active': false},
+      });
+      expect(legacy, isNotNull);
+      expect(legacy!.active, isFalse);
+      expect(legacy.isBot, isTrue);
+      expect(legacy.senderName, equals('Ася'));
+    });
+  });
+
   group('BotTypingIndicator widget', () {
     testWidgets('Renders senderName думает… animation', (tester) async {
       await tester.pumpWidget(
@@ -61,6 +111,20 @@ void main() {
       expect(find.text('Ася думает…'), findsOneWidget);
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('Ася думает…'), findsOneWidget);
+    });
+
+    testWidgets('Renders operator typing verb печатает…', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: BotTypingIndicator(
+              senderName: 'Иван Иванов',
+              actionVerb: 'печатает…',
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Иван Иванов печатает…'), findsOneWidget);
     });
   });
 

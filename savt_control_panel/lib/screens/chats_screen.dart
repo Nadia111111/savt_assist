@@ -1,4 +1,5 @@
 // lib/screens/chats_screen.dart
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_colors.dart';
@@ -9,6 +10,7 @@ import '../widgets/skeletons.dart';
 import '../widgets/responsive_layout.dart';
 import '../services/preferences_service.dart';
 import '../services/chat_service.dart';
+import '../services/user_events_service.dart';
 import '../utils/app_notifications.dart';
 import '../main.dart';
 
@@ -59,6 +61,10 @@ class ChatsScreenState extends State<ChatsScreen> with SingleTickerProviderState
   bool _isLoading = true;
   String _error = '';
   late TabController _tabController;
+  int? _myUserId;
+  final Map<int, ChatTypingEvent> _typingByChatId = {};
+  final Map<int, Timer> _typingTimers = {};
+  void Function(Map<String, dynamic> data)? _prevOnChatUpdated;
 
   @override
   void initState() {
@@ -73,7 +79,76 @@ class ChatsScreenState extends State<ChatsScreen> with SingleTickerProviderState
         loadChats();
       }
     });
+    _initChatsEvents();
     loadChats();
+  }
+
+  Future<void> _initChatsEvents() async {
+    userEventsService.onChatListTyping = _handleChatListTyping;
+    userEventsService.onChatsDisconnected = _clearAllTyping;
+    _prevOnChatUpdated = userEventsService.onChatUpdated;
+    userEventsService.onChatUpdated = (data) {
+      _prevOnChatUpdated?.call(data);
+      if (!mounted) return;
+      final rawId = data['chat_id'] ?? data['id'];
+      final updatedId = rawId is num
+          ? rawId.toInt()
+          : int.tryParse(rawId?.toString() ?? '');
+      if (updatedId != null) {
+        _typingTimers.remove(updatedId)?.cancel();
+        if (_typingByChatId.containsKey(updatedId)) {
+          setState(() => _typingByChatId.remove(updatedId));
+        }
+      }
+      loadChats();
+    };
+
+    try {
+      final token = await tokenStorage.getAccessToken();
+      if (token == null || token.isEmpty || !mounted) return;
+      try {
+        final me = await authService.getMe();
+        final rawMyId = me['id'];
+        _myUserId = rawMyId is num
+            ? rawMyId.toInt()
+            : int.tryParse(rawMyId?.toString() ?? '');
+      } catch (_) {}
+      if (!mounted) return;
+      await userEventsService.startChats();
+    } catch (_) {}
+  }
+
+  void _clearAllTyping() {
+    for (final timer in _typingTimers.values) {
+      timer.cancel();
+    }
+    _typingTimers.clear();
+    if (mounted && _typingByChatId.isNotEmpty) {
+      setState(() => _typingByChatId.clear());
+    } else {
+      _typingByChatId.clear();
+    }
+  }
+
+  void _handleChatListTyping(ChatTypingEvent event) {
+    if (!mounted) return;
+    if (event.userId != null && _myUserId != null && event.userId == _myUserId) {
+      return;
+    }
+    _typingTimers.remove(event.chatId)?.cancel();
+    if (event.active) {
+      setState(() {
+        _typingByChatId[event.chatId] = event;
+      });
+      _typingTimers[event.chatId] = Timer(const Duration(seconds: 8), () {
+        _typingTimers.remove(event.chatId);
+        if (mounted && _typingByChatId.containsKey(event.chatId)) {
+          setState(() => _typingByChatId.remove(event.chatId));
+        }
+      });
+    } else if (_typingByChatId.containsKey(event.chatId)) {
+      setState(() => _typingByChatId.remove(event.chatId));
+    }
   }
 
   String? _getChatTypeForTab(int tabIndex) {
@@ -344,6 +419,14 @@ class ChatsScreenState extends State<ChatsScreen> with SingleTickerProviderState
 
   @override
   void dispose() {
+    for (final timer in _typingTimers.values) {
+      timer.cancel();
+    }
+    _typingTimers.clear();
+    userEventsService.onChatListTyping = null;
+    userEventsService.onChatsDisconnected = null;
+    userEventsService.onChatUpdated = _prevOnChatUpdated;
+    userEventsService.stopChats();
     PreferencesService.chatListModeNotifier.removeListener(_onListModeChanged);
     _searchFocusNode.dispose();
     _tabController.dispose();
@@ -600,6 +683,8 @@ class ChatsScreenState extends State<ChatsScreen> with SingleTickerProviderState
     final chatType = chat['chat_type'] as String? ?? '';
     final name = chat['cabinet_name'] ?? _getChatTypeName(chatType, chat);
     final lastMessage = _getLastMessagePreview(chat);
+    final ChatTypingEvent? typingEvent =
+        chatId != null ? _typingByChatId[chatId] : null;
     final lastTime = _formatTime(chat['last_message_at']);
     final bool isPinned = chat['is_pinned'] == true ||
         chat['isPinned'] == true ||
@@ -725,15 +810,21 @@ class ChatsScreenState extends State<ChatsScreen> with SingleTickerProviderState
                   ),
                    const SizedBox(height: AppSpacing.xs),
                    Text(
-                     lastMessage,
+                     typingEvent != null ? typingEvent.displayText : lastMessage,
                      style: TextStyle(
                          fontSize: 13,
                          height: 1.25,
-                         color: hasUnread
-                             ? theme.colorScheme.onSurface
-                             : theme.colorScheme.onSurfaceVariant,
-                         fontWeight:
-                             hasUnread ? FontWeight.w500 : FontWeight.normal),
+                         color: typingEvent != null
+                             ? theme.colorScheme.primary
+                             : (hasUnread
+                                 ? theme.colorScheme.onSurface
+                                 : theme.colorScheme.onSurfaceVariant),
+                         fontStyle: typingEvent != null
+                             ? FontStyle.italic
+                             : FontStyle.normal,
+                         fontWeight: typingEvent != null
+                             ? FontWeight.w600
+                             : (hasUnread ? FontWeight.w500 : FontWeight.normal)),
                      maxLines: isThreeLine ? 2 : 1,
                      overflow: TextOverflow.ellipsis,
                    ),

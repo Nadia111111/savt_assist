@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 
-/// Анимированный индикатор «Ася думает…» внизу ленты чата.
+/// Анимированный индикатор набора сообщения / ответа внизу ленты чата.
 class BotTypingIndicator extends StatefulWidget {
   final String senderName;
+  final String actionVerb;
 
   const BotTypingIndicator({
     super.key,
     this.senderName = 'Ася',
+    this.actionVerb = 'думает…',
   });
 
   @override
@@ -62,7 +64,7 @@ class _BotTypingIndicatorState extends State<BotTypingIndicator>
               _AnimatedDots(controller: _controller, color: theme.colorScheme.primary),
               const SizedBox(width: 8),
               Text(
-                '$name думает…',
+                '$name ${widget.actionVerb}',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                   fontWeight: FontWeight.w600,

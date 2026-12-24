@@ -1180,6 +1180,16 @@ class ChatService {
     }
   }
 
+  /// Сообщает серверу, что пользователь печатает (или прекратил печатать).
+  Future<void> sendTyping(int chatId, {required bool active}) async {
+    try {
+      await _apiClient.dio.post(
+        '/chats/$chatId/typing',
+        data: {'active': active},
+      );
+    } catch (_) {}
+  }
+
   String _handleError(DioException e) {
     if (e.response?.statusCode == 500) {
       String detail = '';
