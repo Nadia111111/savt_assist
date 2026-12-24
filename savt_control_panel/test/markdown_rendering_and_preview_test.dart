@@ -117,5 +117,38 @@ void main() {
         expect(codeText.style?.fontSize, equals(17)); // fontSize - 1 for inline code
       },
     );
+
+    testWidgets(
+      'Renders Markdown formatting identically for operator and own message colors',
+      (tester) async {
+        const operatorColor = Colors.black87;
+        const operatorMsg = '**Оператор:** выполните `reset`\n> После сброса подождите 5 сек';
+
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: MarkdownMessageText(
+                text: operatorMsg,
+                textColor: operatorColor,
+                fontSize: 15,
+                linkColor: Color(0xFF054582),
+              ),
+            ),
+          ),
+        );
+
+        expect(find.text('reset'), findsOneWidget);
+        final richTexts = tester.widgetList<RichText>(find.byType(RichText)).toList();
+        final joined = richTexts.map((r) => r.text.toPlainText()).join('\n');
+        expect(joined, contains('Оператор:'));
+        expect(joined, contains('После сброса подождите 5 сек'));
+
+        final quoteContainer = tester.widgetList<Container>(find.byType(Container)).where((c) {
+          final dec = c.decoration;
+          return dec is BoxDecoration && dec.border is Border && (dec.border as Border).left.width == 3;
+        });
+        expect(quoteContainer.isNotEmpty, isTrue);
+      },
+    );
   });
 }

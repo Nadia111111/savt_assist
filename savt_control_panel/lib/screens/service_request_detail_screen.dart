@@ -7,6 +7,7 @@ import '../utils/warranty_helper.dart';
 import '../services/service_request_service.dart';
 import '../widgets/gradient_scaffold.dart';
 import '../widgets/animated_card.dart';
+import '../widgets/markdown_message_text.dart';
 import '../widgets/skeletons.dart';
 import '../widgets/responsive_layout.dart';
 import '../main.dart';
@@ -493,9 +494,14 @@ class _ServiceRequestDetailScreenState extends State<ServiceRequestDetailScreen>
                   ],
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  comment['text'] ?? '',
-                  style: const TextStyle(fontSize: 13),
+                MarkdownMessageText(
+                  text: comment['text']?.toString() ?? '',
+                  textColor: theme.colorScheme.onSurface,
+                  fontSize: 13,
+                  linkColor: theme.brightness == Brightness.dark
+                      ? Colors.cyanAccent
+                      : const Color(0xFF054582),
+                  onLinkTap: launchAllowedHttpUrl,
                 ),
               ],
             ),

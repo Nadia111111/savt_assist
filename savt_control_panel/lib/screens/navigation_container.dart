@@ -130,6 +130,7 @@ class MainNavigationContainerState extends State<MainNavigationContainer>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       backgroundColor: Colors.transparent,
       body: PageView(
         controller: _pageController,

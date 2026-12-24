@@ -1,4 +1,5 @@
 // lib/widgets/bottom_nav_bar.dart
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import '../services/offline_service.dart';
@@ -7,6 +8,8 @@ import '../screens/fullscreen_image_viewer.dart';
 import '../main.dart';
 
 class BottomNavBar extends StatefulWidget {
+  static const double barHeight = 58.0;
+
   final int currentIndex;
   final Function(int) onTap;
   final bool isGuestMode;
@@ -98,7 +101,7 @@ class _BottomNavBarState extends State<BottomNavBar> {
       child: SafeArea(
         top: false,
         child: Container(
-          height: 58,
+          height: BottomNavBar.barHeight,
           padding: const EdgeInsets.symmetric(horizontal: 6),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
@@ -532,6 +535,7 @@ class AppRouteObserver extends NavigatorObserver {
             name.startsWith('/chat/') ||
             name.startsWith('/chat-settings') ||
             name == '/search-messages' ||
+            name == '/shared-media' ||
             name == '/operator-panel') {
           AppNavState.instance.setTab(isGuest ? 0 : 2);
         } else if (name == '/knowledge') {
@@ -543,15 +547,18 @@ class AppRouteObserver extends NavigatorObserver {
             name == '/change-password' ||
             name == '/change-phone' ||
             name == '/notifications' ||
+            name == '/notification-settings' ||
             name == '/favorites') {
           AppNavState.instance.setTab(isGuest ? 0 : 3);
         } else if (name.startsWith('/shu-detail/') ||
+            name.startsWith('/project/') ||
             name == '/requests-hub' ||
             name == '/my-requests' ||
-            name == '/reclamations' ||
+            name.startsWith('/reclamations') ||
             name.startsWith('/reclamation-detail/') ||
             name == '/create-reclamation' ||
             name.startsWith('/service-request') ||
+            name.startsWith('/request-detail/') ||
             name == '/all-documents' ||
             name == '/notes') {
           AppNavState.instance.setTab(0);
@@ -625,17 +632,34 @@ class PersistentAppShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    final navBarTotalHeight = BottomNavBar.barHeight + mq.padding.bottom;
+
     return AnimatedBuilder(
       animation: AppNavState.instance,
       builder: (context, _) {
         final state = AppNavState.instance;
-        final isKeyboardOpen = MediaQuery.of(context).viewInsets.bottom > 0;
-        final showBar = state.isVisible && !isKeyboardOpen;
+        final showBar = state.isVisible;
 
         return Scaffold(
           resizeToAvoidBottomInset: false,
           backgroundColor: Colors.transparent,
-          body: child,
+          body: Builder(
+            builder: (innerContext) {
+              final innerMq = MediaQuery.of(innerContext);
+              final adjustedInsetBottom = showBar
+                  ? math.max(0.0, innerMq.viewInsets.bottom - navBarTotalHeight)
+                  : innerMq.viewInsets.bottom;
+              return MediaQuery(
+                data: innerMq.copyWith(
+                  viewInsets: innerMq.viewInsets.copyWith(
+                    bottom: adjustedInsetBottom,
+                  ),
+                ),
+                child: child,
+              );
+            },
+          ),
           bottomNavigationBar: showBar
               ? const PersistentBottomNavBar()
               : null,

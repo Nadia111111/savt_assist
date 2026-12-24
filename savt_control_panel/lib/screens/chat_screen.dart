@@ -40,6 +40,7 @@ import 'shared_media_screen.dart';
 import '../services/user_events_service.dart';
 import '../widgets/bot_typing_indicator.dart';
 import '../widgets/markdown_message_text.dart';
+import '../utils/markdown_preview.dart';
 import '../models/chat_message.dart';
 import '../models/chat_theme_presets.dart';
 import '../widgets/telegram_doodle_pattern.dart';
@@ -400,7 +401,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                   Text(
                     msg.text.isNotEmpty
-                        ? msg.text
+                        ? stripMarkdownForPreview(msg.text)
                         : (msg.attachments.any((a) => a.isLocation)
                             ? '📍 Геолокация'
                             : (msg.attachments.isNotEmpty ? 'Вложение' : 'Голосовое сообщение')),
@@ -3089,7 +3090,7 @@ Future<void> _deleteSelectedMessages() async {
       },
       child: GradientScaffold(
         appBarCustomHeader: _buildAppBarHeader(),
-        showBottomNavBar: !_isSelectionMode,
+        showBottomNavBar: true,
         currentNavIndex: 2,
         body: ResponsiveContainer(
           maxWidth: 600,
@@ -3851,7 +3852,7 @@ _buildSelectionActionBar(theme),
                             const SizedBox(height: 2),
                             Text(
                               msg.replyTo!.text.isNotEmpty
-                                  ? msg.replyTo!.text
+                                  ? stripMarkdownForPreview(msg.replyTo!.text)
                                   : (msg.replyTo!.attachments.any((a) => a.isLocation)
                                       ? '📍 Геолокация'
                                       : 'Вложение'),
@@ -4408,7 +4409,11 @@ const Spacer(),
                         ),
                       ),
                       Text(
-                        (_editingMessage?.text ?? _replyTo?.text ?? 'Медиа'),
+                        _editingMessage != null
+                            ? _editingMessage!.text
+                            : (_replyTo != null && _replyTo!.text.isNotEmpty
+                                ? stripMarkdownForPreview(_replyTo!.text)
+                                : 'Медиа'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(

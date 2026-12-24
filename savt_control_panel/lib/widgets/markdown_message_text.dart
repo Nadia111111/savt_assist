@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 /// Проверяет, что ссылка использует безопасную схему `http` или `https`.
 bool isAllowedHttpUrl(String rawUrl) {
@@ -7,6 +8,15 @@ bool isAllowedHttpUrl(String rawUrl) {
   if (uri == null) return false;
   final scheme = uri.scheme.toLowerCase();
   return (scheme == 'http' || scheme == 'https') && uri.host.isNotEmpty;
+}
+
+/// Открывает URL во внешнем браузере только при допустимой схеме `http`/`https`.
+Future<bool> launchAllowedHttpUrl(String rawUrl) async {
+  final trimmed = rawUrl.trim();
+  if (!isAllowedHttpUrl(trimmed)) return false;
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null) return false;
+  return launchUrl(uri, mode: LaunchMode.externalApplication);
 }
 
 class MarkdownInlineToken {

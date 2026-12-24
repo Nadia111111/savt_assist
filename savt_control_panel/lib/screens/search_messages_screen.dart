@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_colors.dart';
 import '../utils/app_notifications.dart';
+import '../utils/markdown_preview.dart';
 import '../widgets/gradient_scaffold.dart';
 import '../widgets/skeletons.dart';
 import '../main.dart';
@@ -89,7 +90,8 @@ class _SearchMessagesScreenState extends State<SearchMessagesScreen> {
                               color: theme.brightness == Brightness.dark
                                   ? AppColors.primaryLight
                                   : AppColors.primary),
-                          title: Text(msg['text']!,
+                          title: Text(
+                              stripMarkdownForPreview(msg['text']?.toString() ?? ''),
                               style: TextStyle(
                                   color: theme.brightness == Brightness.dark
                                       ? Colors.white

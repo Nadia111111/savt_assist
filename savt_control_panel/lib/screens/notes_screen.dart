@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../theme/app_colors.dart';
 import '../utils/app_notifications.dart';
 import '../widgets/gradient_scaffold.dart';
+import '../widgets/markdown_message_text.dart';
 import '../widgets/skeletons.dart';
 import '../main.dart'; // chatService
 
@@ -263,10 +264,13 @@ class _NotesScreenState extends State<NotesScreen> {
                                           crossAxisAlignment:
                                               CrossAxisAlignment.start,
                                           children: [
-                                            Text(note['text'],
-                                                style: const TextStyle(
-                                                    color: Colors.white,
-                                                    fontSize: 14)),
+                                            MarkdownMessageText(
+                                              text: note['text']?.toString() ?? '',
+                                              textColor: Colors.white,
+                                              fontSize: 14,
+                                              linkColor: Colors.cyanAccent,
+                                              onLinkTap: launchAllowedHttpUrl,
+                                            ),
                                             const SizedBox(height: 6),
                                             Text(
                                                 _formatTime(note['created_at']),

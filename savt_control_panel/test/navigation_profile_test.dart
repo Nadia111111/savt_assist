@@ -277,4 +277,60 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
   });
+
+  testWidgets('BottomNavBar stays fixed and adjusts child viewInsets when keyboard opens', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.viewInsets = FakeViewPadding.zero;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      tester.view.resetViewInsets();
+    });
+
+    AppNavState.instance.setRouteExcluded(false);
+    AppNavState.instance.setVisible(true);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => PersistentAppShell(child: child!),
+        home: const GradientScaffold(
+          currentNavIndex: 2,
+          appBarTitle: 'Чат',
+          body: SizedBox.expand(
+            key: ValueKey('chat_body'),
+            child: Center(child: Text('Контент чата')),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.byType(BottomNavBar), findsOneWidget);
+    final closedTopY = tester.getTopLeft(find.byType(BottomNavBar)).dy;
+    final closedBodyBottomY =
+        tester.getBottomLeft(find.byKey(const ValueKey('chat_body'))).dy;
+    expect(closedTopY, equals(800.0 - BottomNavBar.barHeight));
+    expect(closedBodyBottomY, equals(closedTopY));
+
+    // Имитируем открытие клавиатуры на 300px
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300.0);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Панель навигации осталась видимой на той же фиксированной позиции Y
+    expect(find.byType(BottomNavBar), findsOneWidget);
+    final openTopY = tester.getTopLeft(find.byType(BottomNavBar)).dy;
+    final openBodyBottomY =
+        tester.getBottomLeft(find.byKey(const ValueKey('chat_body'))).dy;
+    expect(openTopY, equals(closedTopY));
+
+    // Тело чата сжалось ровно до верхней границы клавиатуры (800 - 300 = 500) без зазора
+    expect(openBodyBottomY, equals(500.0));
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
 }
