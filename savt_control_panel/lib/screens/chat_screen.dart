@@ -35,8 +35,10 @@ import '../widgets/keep_alive_wrapper.dart';
 import '../widgets/responsive_layout.dart';
 import '../widgets/chat_video_bubble.dart';
 import 'fullscreen_image_viewer.dart';
-import 'image_editor_screen.dart';
+import 'photo_preview_screen.dart';
 import 'shared_media_screen.dart';
+import '../services/user_events_service.dart';
+import '../widgets/bot_typing_indicator.dart';
 import '../models/chat_message.dart';
 import '../models/chat_theme_presets.dart';
 import '../widgets/telegram_doodle_pattern.dart';
@@ -108,6 +110,15 @@ class _ChatScreenState extends State<ChatScreen> {
   int _pollingCycle = 0;
   bool _showEmojiPicker = false;
 
+  bool _isBotActive = true;
+  bool _isBotTyping = false;
+  String _botTypingName = 'Ася';
+  Timer? _botTypingTimeoutTimer;
+  static const Duration _botTypingSafetyTimeout = Duration(seconds: 90);
+  void Function(Map<String, dynamic> data)? _prevOnChatUpdated;
+
+  bool get _isSendingBlockedByBot => _isBotTyping && _isBotActive;
+
   @override
   void initState() {
     super.initState();
@@ -161,6 +172,111 @@ class _ChatScreenState extends State<ChatScreen> {
     });
 
     OfflineService().syncCompletedNotifier.addListener(_onSyncCompleted);
+    _initChatRoomEvents();
+  }
+
+  void _initChatRoomEvents() {
+    userEventsService.onBotTyping = _handleBotTypingEvent;
+    userEventsService.onChatRoomEvent = (chatId, event) {
+      if (chatId != _realChatId || !mounted) return;
+      final type = event['type']?.toString();
+      if (type == 'message.created' || type == 'chat.updated') {
+        _pollOnceAfterEvent();
+      }
+    };
+    _prevOnChatUpdated = userEventsService.onChatUpdated;
+    userEventsService.onChatUpdated = (data) {
+      _prevOnChatUpdated?.call(data);
+      if (!mounted || _realChatId <= 0) return;
+      final rawId = data['chat_id'] ?? data['id'];
+      final updatedId = rawId is num
+          ? rawId.toInt()
+          : int.tryParse(rawId?.toString() ?? '');
+      if (updatedId == _realChatId && data.containsKey('bot_active')) {
+        final nextBotActive = data['bot_active'] == true;
+        if (nextBotActive != _isBotActive) {
+          setState(() {
+            _isBotActive = nextBotActive;
+            if (!_isBotActive) {
+              _isBotTyping = false;
+              _botTypingTimeoutTimer?.cancel();
+            }
+          });
+        }
+      }
+    };
+  }
+
+  void _handleBotTypingEvent(BotTypingEvent event) {
+    if (!mounted || event.chatId != _realChatId) return;
+    _botTypingTimeoutTimer?.cancel();
+    if (event.active) {
+      setState(() {
+        _isBotTyping = true;
+        _botTypingName = event.senderName;
+      });
+      _botTypingTimeoutTimer = Timer(_botTypingSafetyTimeout, () {
+        if (mounted && _isBotTyping) {
+          setState(() => _isBotTyping = false);
+        }
+      });
+    } else if (_isBotTyping) {
+      setState(() => _isBotTyping = false);
+    }
+  }
+
+  Future<void> _pollOnceAfterEvent() async {
+    if (_realChatId <= 0 || !mounted) return;
+    try {
+      final rawMessages = await chatService.getMessages(_realChatId, limit: 20);
+      if (rawMessages == null || rawMessages.isEmpty || !mounted) return;
+      final activeRaw = rawMessages
+          .where((m) {
+            final msgId = m['id']?.toString() ?? '';
+            return m['deleted_at'] == null &&
+                !_deletedMessageIds.contains(msgId);
+          })
+          .map((m) => Map<String, dynamic>.from(m as Map))
+          .toList();
+      final parsedIncoming =
+          activeRaw.map((m) => ChatMessage.fromJson(m, _myUserId ?? 0)).toList();
+      final newMessages = <ChatMessage>[];
+      for (final incoming in parsedIncoming) {
+        final enriched = _enrichMessageReactions(incoming);
+        if (!_messages.any((m) => m.id == enriched.id) &&
+            !enriched.isDeleted &&
+            !_deletedMessageIds.contains(enriched.id)) {
+          newMessages.add(enriched);
+        }
+      }
+      if (newMessages.isNotEmpty && mounted) {
+        setState(() {
+          _messages.insertAll(0, newMessages);
+        });
+      }
+    } catch (_) {}
+  }
+
+  void _suppressKeyboardForAttachmentFlow() {
+    _focusNode.canRequestFocus = false;
+    _focusNode.unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
+    SystemChannels.textInput
+        .invokeMethod<void>('TextInput.hide')
+        .catchError((_) {});
+  }
+
+  void _focusMessageInput() {
+    if (!_focusNode.canRequestFocus) {
+      _focusNode.canRequestFocus = true;
+    }
+    _focusNode.requestFocus();
+  }
+
+  bool _guardBotTypingBeforeSend() {
+    if (!_isSendingBlockedByBot) return false;
+    _showError('$_botTypingName формирует ответ, дождитесь завершения');
+    return true;
   }
 
   void _onSyncCompleted() {
@@ -618,6 +734,8 @@ class _ChatScreenState extends State<ChatScreen> {
       );
       _chatDetail = chat;
       _isChatArchived = chat['archived'] == true || chat['archived_at'] != null;
+      _isBotActive =
+          chat['bot_active'] == null ? true : chat['bot_active'] == true;
       _chatTitle = chat['cabinet_name'] ?? _getChatTypeName(chat['chat_type'] ?? '', chat);
       
       final rawUnread = chat['unread_count'];
@@ -699,6 +817,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
       if (_realChatId > 0) {
         _startMessagePolling();
+        userEventsService.startChatRoom(_realChatId);
       }
 
       if (mounted) {
@@ -733,6 +852,11 @@ class _ChatScreenState extends State<ChatScreen> {
     WebPasteListener.dispose();
     _messageKeys.clear();
     _pollingTimer?.cancel();
+    _botTypingTimeoutTimer?.cancel();
+    userEventsService.onBotTyping = null;
+    userEventsService.onChatRoomEvent = null;
+    userEventsService.onChatUpdated = _prevOnChatUpdated;
+    userEventsService.stopChatRoom();
     PreferencesService.saveLastChatId(null);
     OfflineService().syncCompletedNotifier.removeListener(_onSyncCompleted);
     _messageController.dispose();
@@ -1090,6 +1214,7 @@ Future<void> _deleteSelectedMessages() async {
       _showError('Чат перенесен в архив. Отправка сообщений недоступна.');
       return;
     }
+    if (_guardBotTypingBeforeSend()) return;
 
     final text = _messageController.text.trim();
     if (text.isEmpty && _editingMessage == null) return;
@@ -1167,9 +1292,6 @@ Future<void> _deleteSelectedMessages() async {
     }
     
     _messageController.clear();
-    if (mounted) {
-      FocusScope.of(context).unfocus();
-    }
   }
     void _animateToBottom() {
     Future.delayed(const Duration(milliseconds: 100), () {
@@ -1545,6 +1667,7 @@ Future<void> _deleteSelectedMessages() async {
       _showError('Чат перенесен в архив. Отправка сообщений недоступна.');
       return;
     }
+    if (_guardBotTypingBeforeSend()) return;
     final hasPermission = await _audioRecorder.hasPermission();
     if (!hasPermission) {
       // In record 6.x, hasPermission() requests permission if needed
@@ -1852,11 +1975,16 @@ Future<void> _deleteSelectedMessages() async {
     );
   }
 
-  Future<void> _sendAttachment(String path, {bool? compressOverride}) async {
+  Future<void> _sendAttachment(
+    String path, {
+    bool? compressOverride,
+    String text = '',
+  }) async {
     if (_isChatArchived) {
       _showError('Чат перенесен в архив. Отправка сообщений недоступна.');
       return;
     }
+    if (_guardBotTypingBeforeSend()) return;
 
     if (!kIsWeb) {
       try {
@@ -1907,15 +2035,22 @@ Future<void> _deleteSelectedMessages() async {
         }
       ];
       final replyId = _replyTo != null ? int.tryParse(_replyTo!.id) : null;
-      final res = await chatService.sendMessageWithAttachments(_realChatId, '', atts, replyToId: replyId);
+      final cleanText = text.trim();
+      final res = await chatService.sendMessageWithAttachments(
+        _realChatId,
+        cleanText,
+        atts,
+        replyToId: replyId,
+      );
       _updateLastMessageInCache(
-        '',
+        cleanText,
         messageType: ChatService.inferAttachmentType(atts.first) ?? 'file',
         timestamp: res['created_at']?.toString(),
       );
       setState(() {
         final newMsg = ChatMessage.fromJson(res, _myUserId ?? 0);
         _upsertSentMessage(_replyTo != null ? newMsg.copyWith(replyTo: _replyTo) : newMsg);
+        _replyTo = null;
       });
       _animateToBottom();
     } catch (e) {
@@ -1925,32 +2060,78 @@ Future<void> _deleteSelectedMessages() async {
     }
   }
 
-  Future<void> _editAndSendAttachment(XFile image) async {
+  Future<void> _previewAndSendImage(XFile image) async {
+    if (_guardBotTypingBeforeSend()) return;
+    _suppressKeyboardForAttachmentFlow();
+
     final rawBytes = await image.readAsBytes();
-    final editedBytes = await Navigator.push<Uint8List>(
+    if (!mounted) return;
+
+    final fileName = image.name.isNotEmpty
+        ? image.name
+        : 'photo_${DateTime.now().millisecondsSinceEpoch}.jpg';
+
+    final result = await Navigator.push<PhotoSendResult>(
       context,
       MaterialPageRoute(
-        builder: (_) => ImageEditorScreen(imageBytes: rawBytes),
+        builder: (_) => PhotoPreviewScreen(
+          initialBytes: rawBytes,
+          fileName: fileName,
+          initialCaption: _messageController.text.trim(),
+        ),
       ),
     );
 
-    final fileName = image.name.isNotEmpty ? image.name : 'photo_${DateTime.now().millisecondsSinceEpoch}.png';
-    if (editedBytes != null) {
-      if (kIsWeb) {
-        _sendAttachmentBytes(editedBytes, fileName);
-      } else {
-        final tempDir = await getTemporaryDirectory();
-        final tempFile = File('${tempDir.path}/edited_${DateTime.now().millisecondsSinceEpoch}.png');
-        await tempFile.writeAsBytes(editedBytes);
-        _sendAttachment(tempFile.path);
-      }
-    } else {
-      if (kIsWeb) {
-        _sendAttachmentBytes(rawBytes, fileName);
-      } else {
-        _sendAttachment(image.path);
-      }
+    // Если пользователь нажал «Назад» / отменил предпросмотр — фото НЕ отправляется
+    if (result == null || !mounted) {
+      _suppressKeyboardForAttachmentFlow();
+      return;
     }
+
+    await _sendPhotoPreviewResult(
+      result,
+      originalPath: kIsWeb ? null : image.path,
+    );
+  }
+
+  Future<void> _sendPhotoPreviewResult(
+    PhotoSendResult result, {
+    String? originalPath,
+  }) async {
+    if (_guardBotTypingBeforeSend()) return;
+    if (result.caption.isNotEmpty &&
+        _messageController.text.trim() == result.caption) {
+      _messageController.clear();
+    }
+
+    if (kIsWeb) {
+      await _sendAttachmentBytes(
+        result.bytes,
+        result.fileName,
+        text: result.caption,
+      );
+      return;
+    }
+
+    if (!result.isEdited && originalPath != null && originalPath.isNotEmpty) {
+      await _sendAttachment(
+        originalPath,
+        compressOverride: result.compress,
+        text: result.caption,
+      );
+      return;
+    }
+
+    final tempDir = await getTemporaryDirectory();
+    final tempFile = File(
+      '${tempDir.path}/edited_${DateTime.now().millisecondsSinceEpoch}.png',
+    );
+    await tempFile.writeAsBytes(result.bytes);
+    await _sendAttachment(
+      tempFile.path,
+      compressOverride: result.compress,
+      text: result.caption,
+    );
   }
 
   String _formatBytes(int bytes) {
@@ -1964,6 +2145,7 @@ Future<void> _deleteSelectedMessages() async {
       _showError('Чат перенесен в архив. Отправка сообщений недоступна.');
       return;
     }
+    if (_guardBotTypingBeforeSend()) return;
 
     final lowercase = fileName.toLowerCase();
     final isImage = mimeType.startsWith('image/') ||
@@ -2109,6 +2291,7 @@ Future<void> _deleteSelectedMessages() async {
       _showError('Чат перенесен в архив. Отправка сообщений недоступна.');
       return;
     }
+    if (_guardBotTypingBeforeSend()) return;
 
     final bool isVid = UploadService.isVideo(fileName);
     if (isVid && bytes.length > UploadService.maxVideoSizeBytes) {
@@ -2158,6 +2341,7 @@ Future<void> _deleteSelectedMessages() async {
       setState(() {
         final newMsg = ChatMessage.fromJson(res, _myUserId ?? 0);
         _upsertSentMessage(_replyTo != null ? newMsg.copyWith(replyTo: _replyTo) : newMsg);
+        _replyTo = null;
       });
       _animateToBottom();
     } catch (e) {
@@ -2247,6 +2431,8 @@ Future<void> _deleteSelectedMessages() async {
       _showError('Чат перенесен в архив. Отправка сообщений недоступна.');
       return;
     }
+    if (_guardBotTypingBeforeSend()) return;
+    _suppressKeyboardForAttachmentFlow();
 
     try {
       bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
@@ -2315,6 +2501,7 @@ Future<void> _deleteSelectedMessages() async {
       setState(() {
         final newMsg = ChatMessage.fromJson(res, _myUserId ?? 0);
         _upsertSentMessage(_replyTo != null ? newMsg.copyWith(replyTo: _replyTo) : newMsg);
+        _replyTo = null;
       });
       _animateToBottom();
     } catch (e) {
@@ -2327,7 +2514,10 @@ Future<void> _deleteSelectedMessages() async {
   }
 
   Future<void> _pickAttachment() async {
-    showModalBottomSheet(
+    if (_guardBotTypingBeforeSend()) return;
+    _suppressKeyboardForAttachmentFlow();
+
+    await showModalBottomSheet(
       context: context,
       backgroundColor: Theme.of(context).colorScheme.surface,
       shape: const RoundedRectangleBorder(
@@ -2341,9 +2531,12 @@ Future<void> _deleteSelectedMessages() async {
               title: const Text('Фото из галереи'),
               onTap: () async {
                 Navigator.pop(context);
+                _suppressKeyboardForAttachmentFlow();
                 final picker = ImagePicker();
                 final image = await picker.pickImage(source: ImageSource.gallery);
-                if (image != null) _editAndSendAttachment(image);
+                if (image != null && mounted) {
+                  await _previewAndSendImage(image);
+                }
               },
             ),
             ListTile(
@@ -2351,9 +2544,12 @@ Future<void> _deleteSelectedMessages() async {
               title: const Text('Сделать фото'),
               onTap: () async {
                 Navigator.pop(context);
+                _suppressKeyboardForAttachmentFlow();
                 final picker = ImagePicker();
                 final image = await picker.pickImage(source: ImageSource.camera);
-                if (image != null) _editAndSendAttachment(image);
+                if (image != null && mounted) {
+                  await _previewAndSendImage(image);
+                }
               },
             ),
             ListTile(
@@ -2362,6 +2558,7 @@ Future<void> _deleteSelectedMessages() async {
               subtitle: const Text('Скопированное изображение', style: TextStyle(fontSize: 12, color: Colors.grey)),
               onTap: () async {
                 Navigator.pop(context);
+                _suppressKeyboardForAttachmentFlow();
                 await _pasteImageFromClipboard();
               },
             ),
@@ -2379,6 +2576,7 @@ Future<void> _deleteSelectedMessages() async {
               title: const Text('Файл'),
               onTap: () async {
                 Navigator.pop(context);
+                _suppressKeyboardForAttachmentFlow();
                 final result = await FilePicker.pickFiles(withData: true);
                 if (result != null && result.files.isNotEmpty) {
                   final file = result.files.single;
@@ -2472,7 +2670,7 @@ Future<void> _deleteSelectedMessages() async {
                   setState(() {
                     _replyTo = msg;
                     _editingMessage = null;
-                    _focusNode.requestFocus();
+                    _focusMessageInput();
                   });
                 },
               ),
@@ -2519,7 +2717,7 @@ Future<void> _deleteSelectedMessages() async {
                     _editingMessage = msg;
                     _replyTo = null;
                     _messageController.text = msg.text;
-                    _focusNode.requestFocus();
+                    _focusMessageInput();
                   });
                 },
               ),
@@ -2764,9 +2962,11 @@ Future<void> _deleteSelectedMessages() async {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      const Text(
-                        'показать материалы',
-                        style: TextStyle(fontSize: 11, color: Colors.white70),
+                      Text(
+                        _isBotTyping
+                            ? '$_botTypingName думает…'
+                            : 'показать материалы',
+                        style: const TextStyle(fontSize: 11, color: Colors.white70),
                       ),
                     ],
                   ),
@@ -3003,7 +3203,7 @@ Future<void> _deleteSelectedMessages() async {
                                        setState(() {
                                          _replyTo = msg;
                                          _editingMessage = null;
-                                         _focusNode.requestFocus();
+                                         _focusMessageInput();
                                        });
                                      },
                                      child: KeyedSubtree(
@@ -3015,6 +3215,8 @@ Future<void> _deleteSelectedMessages() async {
                         },
                       ),
                     ),
+                    if (_isBotTyping)
+                      BotTypingIndicator(senderName: _botTypingName),
                      if (_isLoading)
                        const Padding(
                          padding: EdgeInsets.all(8.0),
@@ -4351,7 +4553,7 @@ const Spacer(),
                                     if (_showEmojiPicker) {
                                       _focusNode.unfocus();
                                     } else {
-                                      _focusNode.requestFocus();
+                                      _focusMessageInput();
                                     }
                                   });
                                 },
@@ -4361,87 +4563,103 @@ const Spacer(),
                             Expanded(
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(vertical: 4),
-                                child: TextField(
-                                  controller: _messageController,
-                                  focusNode: _focusNode,
-                                  minLines: 1,
-                                  maxLines: 5,
-                                  maxLength: 4000,
-                                  buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
-                                  keyboardType: TextInputType.multiline,
-                                  onChanged: (val) => setState(() {}),
-                                  contentInsertionConfiguration: ContentInsertionConfiguration(
-                                    allowedMimeTypes: const <String>[
-                                      'image/png',
-                                      'image/jpeg',
-                                      'image/jpg',
-                                      'image/gif',
-                                      'image/webp',
-                                    ],
-                                    onContentInserted: (KeyboardInsertedContent data) async {
-                                      if (data.data != null) {
-                                        _handlePastedAttachment(
-                                          data.data!,
-                                          'keyboard_image_${DateTime.now().millisecondsSinceEpoch}.png',
-                                          data.mimeType,
+                                child: Listener(
+                                  onPointerDown: (_) {
+                                    if (!_focusNode.canRequestFocus) {
+                                      _focusNode.canRequestFocus = true;
+                                    }
+                                  },
+                                  child: TextField(
+                                    controller: _messageController,
+                                    focusNode: _focusNode,
+                                    minLines: 1,
+                                    maxLines: 5,
+                                    maxLength: 4000,
+                                    buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
+                                    keyboardType: TextInputType.multiline,
+                                    onChanged: (val) => setState(() {}),
+                                    contentInsertionConfiguration: ContentInsertionConfiguration(
+                                      allowedMimeTypes: const <String>[
+                                        'image/png',
+                                        'image/jpeg',
+                                        'image/jpg',
+                                        'image/gif',
+                                        'image/webp',
+                                      ],
+                                      onContentInserted: (KeyboardInsertedContent data) async {
+                                        if (data.data != null) {
+                                          _handlePastedAttachment(
+                                            data.data!,
+                                            'keyboard_image_${DateTime.now().millisecondsSinceEpoch}.png',
+                                            data.mimeType,
+                                          );
+                                        }
+                                      },
+                                    ),
+                                    contextMenuBuilder: (context, editableTextState) {
+                                      final List<ContextMenuButtonItem> buttonItems =
+                                          editableTextState.contextMenuButtonItems;
+                                      if (kIsWeb) {
+                                        return AdaptiveTextSelectionToolbar.buttonItems(
+                                          anchors: editableTextState.contextMenuAnchors,
+                                          buttonItems: buttonItems,
                                         );
+                                      }
+                                      return FutureBuilder<Map<String, dynamic>?>(
+                                        future: MobileClipboardHelper.getClipboardImage(),
+                                        builder: (context, snapshot) {
+                                          final imageInfo = snapshot.data;
+                                          final items = List<ContextMenuButtonItem>.from(buttonItems);
+                                          if (imageInfo != null) {
+                                            items.insert(
+                                              0,
+                                              ContextMenuButtonItem(
+                                                label: 'Вставить изображение',
+                                                onPressed: () {
+                                                  ContextMenuController.removeAny();
+                                                  _handlePastedAttachment(
+                                                    imageInfo['bytes'] as Uint8List,
+                                                    imageInfo['fileName'] as String,
+                                                    imageInfo['mimeType'] as String,
+                                                  );
+                                                },
+                                              ),
+                                            );
+                                          }
+                                          return AdaptiveTextSelectionToolbar.buttonItems(
+                                            anchors: editableTextState.contextMenuAnchors,
+                                            buttonItems: items,
+                                          );
+                                        },
+                                      );
+                                    },
+                                    decoration: InputDecoration(
+                                      hintText: _isSendingBlockedByBot
+                                          ? '$_botTypingName думает…'
+                                          : '',
+                                      border: InputBorder.none,
+                                      isDense: true,
+                                      contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                                    ),
+                                    onSubmitted: (_) {
+                                      if (!_isSendingBlockedByBot &&
+                                          _messageController.text.trim().isNotEmpty) {
+                                        _sendMessage();
                                       }
                                     },
                                   ),
-                                  contextMenuBuilder: (context, editableTextState) {
-                                    final List<ContextMenuButtonItem> buttonItems =
-                                        editableTextState.contextMenuButtonItems;
-                                    if (kIsWeb) {
-                                      return AdaptiveTextSelectionToolbar.buttonItems(
-                                        anchors: editableTextState.contextMenuAnchors,
-                                        buttonItems: buttonItems,
-                                      );
-                                    }
-                                    return FutureBuilder<Map<String, dynamic>?>(
-                                      future: MobileClipboardHelper.getClipboardImage(),
-                                      builder: (context, snapshot) {
-                                        final imageInfo = snapshot.data;
-                                        final items = List<ContextMenuButtonItem>.from(buttonItems);
-                                        if (imageInfo != null) {
-                                          items.insert(
-                                            0,
-                                            ContextMenuButtonItem(
-                                              label: 'Вставить изображение',
-                                              onPressed: () {
-                                                ContextMenuController.removeAny();
-                                                _handlePastedAttachment(
-                                                  imageInfo['bytes'] as Uint8List,
-                                                  imageInfo['fileName'] as String,
-                                                  imageInfo['mimeType'] as String,
-                                                );
-                                              },
-                                            ),
-                                          );
-                                        }
-                                        return AdaptiveTextSelectionToolbar.buttonItems(
-                                          anchors: editableTextState.contextMenuAnchors,
-                                          buttonItems: items,
-                                        );
-                                      },
-                                    );
-                                  },
-                                  decoration: const InputDecoration(
-                                    hintText: '',
-                                    border: InputBorder.none,
-                                    isDense: true,
-                                    contentPadding: EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-                                  ),
-                                  onSubmitted: (_) {
-                                    if (_messageController.text.trim().isNotEmpty) {
-                                      _sendMessage();
-                                    }
-                                  },
                                 ),
                               ),
                             ),
                             IconButton(
-                              icon: Icon(Icons.attach_file, color: theme.colorScheme.onSurfaceVariant, size: 24),
-                              onPressed: _pickAttachment,
+                              icon: Icon(
+                                Icons.attach_file,
+                                color: _isSendingBlockedByBot
+                                    ? theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.35)
+                                    : theme.colorScheme.onSurfaceVariant,
+                                size: 24,
+                              ),
+                              onPressed: _isSendingBlockedByBot ? null : _pickAttachment,
                             ),
                           ],
                         ),
@@ -4453,19 +4671,21 @@ const Spacer(),
                         width: 44,
                         height: 44,
                         decoration: BoxDecoration(
-                          color: sendBtnColor,
+                          color: _isSendingBlockedByBot
+                              ? sendBtnColor.withValues(alpha: 0.45)
+                              : sendBtnColor,
                           shape: BoxShape.circle,
                         ),
                         child: IconButton(
                           icon: const Icon(Icons.arrow_upward_rounded, color: Colors.white, size: 24),
-                          onPressed: _sendMessage,
+                          onPressed: _isSendingBlockedByBot ? null : _sendMessage,
                         ),
                       )
                     else
                       GestureDetector(
                         onLongPressStart: (_) => _startRecording(),
                         onLongPressEnd: (_) {
-                          if (!_isRecordLocked) {
+                          if (!_isRecordLocked && _isRecording) {
                             HapticFeedback.mediumImpact();
                             setState(() {
                               _isRecordLocked = true;
@@ -4473,6 +4693,7 @@ const Spacer(),
                           }
                         },
                         onTap: () {
+                          if (_guardBotTypingBeforeSend()) return;
                           AppNotifications.show(
                             context,
                             'Зажмите для записи голоса',
@@ -4483,7 +4704,9 @@ const Spacer(),
                           width: 44,
                           height: 44,
                           decoration: BoxDecoration(
-                            color: sendBtnColor,
+                            color: _isSendingBlockedByBot
+                                ? sendBtnColor.withValues(alpha: 0.45)
+                                : sendBtnColor,
                             shape: BoxShape.circle,
                           ),
                           child: const Center(

@@ -34,6 +34,44 @@ class TicketResponse {
   bool get isForbidden => status == TicketStatus.forbidden;
 }
 
+class BotTypingEvent {
+  final int chatId;
+  final bool active;
+  final String senderName;
+
+  const BotTypingEvent({
+    required this.chatId,
+    required this.active,
+    required this.senderName,
+  });
+
+  static BotTypingEvent? tryParse(
+    Map<String, dynamic> event, {
+    int? fallbackChatId,
+  }) {
+    if (event['type']?.toString() != 'bot.typing') return null;
+    final rawChatId = event['chat_id'];
+    final parsedChatId = rawChatId is num
+        ? rawChatId.toInt()
+        : int.tryParse(rawChatId?.toString() ?? '') ?? fallbackChatId;
+    if (parsedChatId == null || parsedChatId <= 0) return null;
+
+    final data = event['data'];
+    final bool active = data is Map &&
+        (data['active'] == true ||
+            data['active']?.toString().toLowerCase() == 'true');
+    final rawName = data is Map ? data['sender_name']?.toString().trim() : null;
+    final senderName =
+        (rawName != null && rawName.isNotEmpty) ? rawName : 'Ася';
+
+    return BotTypingEvent(
+      chatId: parsedChatId,
+      active: active,
+      senderName: senderName,
+    );
+  }
+}
+
 class UserEventsService {
   final ApiClient _apiClient;
   final TokenStorage _tokenStorage;
@@ -246,6 +284,18 @@ class UserEventsService {
 
   void Function(Map<String, dynamic> data)? onChatUpdated;
 
+  // === КОНКРЕТНЫЙ ЧАТ WS (/user-events/chats/{chat_id}) ===
+
+  WebSocketChannel? _chatRoomChannel;
+  Timer? _chatRoomReconnectTimer;
+  Timer? _chatRoomPingTimer;
+  bool _isChatRoomIntentionallyClosed = false;
+  bool _isChatRoomAccessRevoked = false;
+  int? _activeChatRoomId;
+
+  void Function(BotTypingEvent event)? onBotTyping;
+  void Function(int chatId, Map<String, dynamic> event)? onChatRoomEvent;
+
   Future<void> startChats() async {
     await stopChats();
     _isChatsIntentionallyClosed = false;
@@ -396,6 +446,181 @@ class UserEventsService {
     _chatsReconnectTimer?.cancel();
     _chatsReconnectTimer = Timer(const Duration(seconds: 5), () {
       _connectChats(existingTicket: existingTicket);
+    });
+  }
+
+  // === ПОДКЛЮЧЕНИЕ К СОБЫТИЯМ ОТКРЫТОГО ЧАТА (/user-events/chats/{chat_id}) ===
+
+  Future<void> startChatRoom(int chatId) async {
+    await stopChatRoom();
+    if (chatId <= 0) return;
+    _isChatRoomIntentionallyClosed = false;
+    _isChatRoomAccessRevoked = false;
+    _activeChatRoomId = chatId;
+    await _connectChatRoom(chatId);
+  }
+
+  Future<void> stopChatRoom() async {
+    final prevChatId = _activeChatRoomId;
+    _isChatRoomIntentionallyClosed = true;
+    _activeChatRoomId = null;
+    _chatRoomPingTimer?.cancel();
+    _chatRoomPingTimer = null;
+    _chatRoomReconnectTimer?.cancel();
+    _chatRoomReconnectTimer = null;
+    await _chatRoomChannel?.sink.close();
+    _chatRoomChannel = null;
+    if (prevChatId != null && prevChatId > 0) {
+      onBotTyping?.call(
+        BotTypingEvent(chatId: prevChatId, active: false, senderName: 'Ася'),
+      );
+    }
+  }
+
+  void _resetChatRoomPingTimer(int chatId) {
+    _chatRoomPingTimer?.cancel();
+    _chatRoomPingTimer = Timer(const Duration(seconds: 25), () {
+      if (_chatRoomChannel != null) {
+        debugPrint('⏱️ [UserEvents:chatRoom] Нет ping 25с, переподключение');
+        final ch = _chatRoomChannel;
+        _chatRoomChannel = null;
+        ch?.sink.close();
+        onBotTyping?.call(
+          BotTypingEvent(chatId: chatId, active: false, senderName: 'Ася'),
+        );
+        _scheduleChatRoomReconnect();
+      }
+    });
+  }
+
+  Future<void> _connectChatRoom(int chatId, {String? existingTicket}) async {
+    if (_isChatRoomIntentionallyClosed ||
+        _isChatRoomAccessRevoked ||
+        _activeChatRoomId != chatId) {
+      return;
+    }
+
+    final token = await _tokenStorage.getAccessToken();
+    if (token == null || token.isEmpty) {
+      return;
+    }
+
+    String? ticket = existingTicket;
+    if (ticket == null || ticket.isEmpty) {
+      final ticketRes = await fetchTicket();
+      if (ticketRes.isForbidden) {
+        _isChatRoomAccessRevoked = true;
+        _chatRoomReconnectTimer?.cancel();
+        _chatRoomReconnectTimer = null;
+        onBotTyping?.call(
+          BotTypingEvent(chatId: chatId, active: false, senderName: 'Ася'),
+        );
+        return;
+      }
+      if (!ticketRes.isSuccess) {
+        _scheduleChatRoomReconnect();
+        return;
+      }
+      ticket = ticketRes.ticket!;
+    }
+
+    if (_isChatRoomIntentionallyClosed || _activeChatRoomId != chatId) return;
+
+    try {
+      final wsUrl = '${ApiClient.baseUrl}/user-events/chats/$chatId'
+          .replaceFirst('https://', 'wss://')
+          .replaceFirst('http://', 'ws://');
+      final channel = WebSocketChannel.connect(
+          Uri.parse(wsUrl).replace(queryParameters: {'ticket': ticket}));
+      _chatRoomChannel = channel;
+      _resetChatRoomPingTimer(chatId);
+
+      channel.stream.listen(
+        (raw) {
+          _resetChatRoomPingTimer(chatId);
+          try {
+            final event = jsonDecode(raw as String) as Map<String, dynamic>;
+            final type = event['type']?.toString();
+            if (type == 'ping') return;
+            if (type == 'connected') {
+              debugPrint('✅ [UserEvents:chatRoom] connected chat=$chatId');
+              return;
+            }
+            if (type == 'bot.typing') {
+              final parsed =
+                  BotTypingEvent.tryParse(event, fallbackChatId: chatId);
+              if (parsed != null) {
+                onBotTyping?.call(parsed);
+              }
+              return;
+            }
+            onChatRoomEvent?.call(chatId, event);
+          } on Exception catch (e) {
+            debugPrint('❌ [UserEvents:chatRoom] parse error: $e');
+          }
+        },
+        onError: (error) {
+          debugPrint('❌ [UserEvents:chatRoom] stream error: $error');
+          if (!_isChatRoomIntentionallyClosed && !_isChatRoomAccessRevoked) {
+            _handleChatRoomDisconnection(channel, chatId);
+          }
+        },
+        onDone: () {
+          debugPrint(
+              'ℹ️ [UserEvents:chatRoom] stream closed: code=${channel.closeCode}');
+          if (!_isChatRoomIntentionallyClosed && !_isChatRoomAccessRevoked) {
+            _handleChatRoomDisconnection(channel, chatId);
+          }
+        },
+      );
+    } on Exception catch (e) {
+      debugPrint('❌ [UserEvents:chatRoom] connect error: $e');
+      onBotTyping?.call(
+        BotTypingEvent(chatId: chatId, active: false, senderName: 'Ася'),
+      );
+      if (!_isChatRoomIntentionallyClosed && !_isChatRoomAccessRevoked) {
+        _scheduleChatRoomReconnect();
+      }
+    }
+  }
+
+  void _handleChatRoomDisconnection(WebSocketChannel channel, int chatId) async {
+    if (_chatRoomChannel != null && _chatRoomChannel != channel) return;
+    _chatRoomChannel = null;
+    _chatRoomPingTimer?.cancel();
+    _chatRoomPingTimer = null;
+    // При разрыве WebSocket сбрасываем локальный индикатор bot.typing
+    onBotTyping?.call(
+      BotTypingEvent(chatId: chatId, active: false, senderName: 'Ася'),
+    );
+
+    final closeCode = channel.closeCode;
+    if (closeCode == 4401 || closeCode == 4403) {
+      final ticketRes = await fetchTicket();
+      if (ticketRes.isForbidden) {
+        _isChatRoomAccessRevoked = true;
+        _chatRoomReconnectTimer?.cancel();
+        _chatRoomReconnectTimer = null;
+        return;
+      }
+      if (ticketRes.isSuccess) {
+        _connectChatRoom(chatId, existingTicket: ticketRes.ticket);
+        return;
+      }
+    }
+    _scheduleChatRoomReconnect();
+  }
+
+  void _scheduleChatRoomReconnect() {
+    if (_isChatRoomAccessRevoked || _isChatRoomIntentionallyClosed) return;
+    _chatRoomReconnectTimer?.cancel();
+    _chatRoomReconnectTimer = Timer(const Duration(seconds: 5), () {
+      final chatId = _activeChatRoomId;
+      if (chatId != null &&
+          !_isChatRoomIntentionallyClosed &&
+          !_isChatRoomAccessRevoked) {
+        _connectChatRoom(chatId);
+      }
     });
   }
 
