@@ -283,6 +283,7 @@ class ProfileScreenState extends State<ProfileScreen> {
                             fontWeight: FontWeight.w600,
                             color: theme.colorScheme.primary,
                             decoration: TextDecoration.underline,
+                            decorationColor: theme.colorScheme.primary,
                           ),
                         ),
                       ),

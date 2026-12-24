@@ -619,6 +619,7 @@ class _MyDocumentsScreenState extends State<MyDocumentsScreen> {
                                       color: theme.colorScheme.primary,
                                       fontWeight: FontWeight.w600,
                                       decoration: TextDecoration.underline,
+                                      decorationColor: theme.colorScheme.primary,
                                     ),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,

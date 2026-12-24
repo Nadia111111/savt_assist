@@ -195,4 +195,17 @@ class ChatNameColor {
       return const Color(0xFF054582);
     }
   }
+
+  /// Обеспечивает читаемость выбранного цвета имени на светлом или тёмном фоне пузыря.
+  static Color resolveContrastColor(Color chosen, Color bubbleBg) {
+    final bubbleLum = bubbleBg.computeLuminance();
+    final chosenLum = chosen.computeLuminance();
+    if (bubbleLum < 0.20 && chosenLum < 0.08) {
+      return Color.lerp(chosen, Colors.white, 0.55) ?? chosen;
+    }
+    if (bubbleLum > 0.85 && chosenLum > 0.85) {
+      return Color.lerp(chosen, Colors.black87, 0.45) ?? chosen;
+    }
+    return chosen;
+  }
 }

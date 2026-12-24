@@ -19,6 +19,20 @@ Future<bool> launchAllowedHttpUrl(String rawUrl) async {
   return launchUrl(uri, mode: LaunchMode.externalApplication);
 }
 
+/// Извлекает уникальные `http`/`https` ссылки из текста (включая Markdown-ссылки `[label](url)`).
+List<String> extractHttpUrls(String text) {
+  final seen = <String>{};
+  final urls = <String>[];
+  for (final line in text.replaceAll('\r\n', '\n').split('\n')) {
+    for (final token in parseInlineMarkdown(line)) {
+      if (token.url != null && seen.add(token.url!)) {
+        urls.add(token.url!);
+      }
+    }
+  }
+  return urls;
+}
+
 class MarkdownInlineToken {
   final String text;
   final bool bold;
@@ -117,7 +131,7 @@ List<MarkdownInlineToken> parseInlineMarkdown(
     // 3. Голый http/https URL
     if ((input.startsWith('https://', i) || input.startsWith('http://', i))) {
       final urlMatch =
-          RegExp(r'^https?://[^\s<>\[\]]+').matchAsPrefix(input, i);
+          RegExp(r'https?://[^\s<>\[\]]+').matchAsPrefix(input, i);
       if (urlMatch != null) {
         var rawUrl = urlMatch.group(0)!;
         while (rawUrl.length > 8 &&

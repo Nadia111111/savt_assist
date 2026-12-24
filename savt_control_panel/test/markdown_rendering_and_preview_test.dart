@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:control_panel/models/chat_message.dart';
+import 'package:control_panel/models/chat_theme_presets.dart';
+import 'package:control_panel/screens/shared_media_screen.dart';
 import 'package:control_panel/services/chat_service.dart';
 import 'package:control_panel/utils/markdown_preview.dart';
 import 'package:control_panel/widgets/markdown_message_text.dart';
@@ -150,5 +153,65 @@ void main() {
         expect(quoteContainer.isNotEmpty, isTrue);
       },
     );
+  });
+
+  group('Sender name color & SharedMediaScreen links', () {
+    test('ChatNameColor.resolveContrastColor keeps chosen color and protects extreme contrast', () {
+      const chosenRed = Color(0xFFEF4444);
+      expect(
+        ChatNameColor.resolveContrastColor(chosenRed, const Color(0xFF1E293B)),
+        equals(chosenRed),
+      );
+      expect(
+        ChatNameColor.resolveContrastColor(const Color(0xFF000000), Colors.white),
+        equals(const Color(0xFF000000)),
+      );
+      final liftedBlack = ChatNameColor.resolveContrastColor(
+        const Color(0xFF000000),
+        const Color(0xFF1E293B),
+      );
+      expect(liftedBlack.computeLuminance(), greaterThan(0.08));
+    });
+
+    test('extractHttpUrls extracts clean http/https links from Markdown and bare text', () {
+      final urls = extractHttpUrls(
+        'Смотри [доку](https://helper.savt.by/app) и (https://savt.by/info). Игнор [x](javascript:alert(1))',
+      );
+      expect(urls, equals(['https://helper.savt.by/app', 'https://savt.by/info']));
+    });
+
+    testWidgets('SharedMediaScreen links tab sets underline color equal to link text color', (tester) async {
+      final msg = ChatMessage(
+        id: '1',
+        text: 'Откройте [портал](https://helper.savt.by/app)',
+        isOwn: false,
+        time: '12:00',
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.dark(),
+          home: SharedMediaScreen(
+            chatId: '0',
+            chatTitle: 'Тест',
+            messages: [msg],
+            onSendEdited: (_) {},
+            onNavigateToMessage: (_) {},
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.text('Ссылки'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final linkFinder = find.text('https://helper.savt.by/app');
+      expect(linkFinder, findsOneWidget);
+      final linkWidget = tester.widget<Text>(linkFinder);
+      expect(linkWidget.style?.color, equals(Colors.blue));
+      expect(linkWidget.style?.decoration, equals(TextDecoration.underline));
+      expect(linkWidget.style?.decorationColor, equals(linkWidget.style?.color));
+    });
   });
 }

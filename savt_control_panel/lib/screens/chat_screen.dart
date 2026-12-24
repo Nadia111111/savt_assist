@@ -3480,6 +3480,7 @@ _buildSelectionActionBar(theme),
     final myNameColorHex = _chatSettings['name_color']?.toString() ??
         PreferencesService.getNameColor();
     final myNameColor = ChatNameColor.parse(myNameColorHex);
+    late final Color senderNameColor;
 
     final presetId = _chatSettings['theme_preset']?.toString() ??
         PreferencesService.getChatThemePreset();
@@ -3520,6 +3521,10 @@ _buildSelectionActionBar(theme),
             : (rawBubbleColor.computeLuminance() > 0.55
                 ? Colors.black87
                 : Colors.white));
+    senderNameColor = ChatNameColor.resolveContrastColor(
+      myNameColor,
+      rawBubbleColor,
+    );
     final timeColor = textColor.withValues(alpha: 0.65);
 
     final double bubbleRadius = (_chatSettings['bubble_radius'] is num
@@ -3812,11 +3817,7 @@ _buildSelectionActionBar(theme),
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
-                              color: textColor == Colors.white
-                                  ? Colors.cyanAccent.shade100
-                                  : (theme.brightness == Brightness.dark
-                                      ? activePreset.accentColor
-                                      : const Color(0xFF0058A8)),
+                              color: senderNameColor,
                             ),
                           ),
                         ),

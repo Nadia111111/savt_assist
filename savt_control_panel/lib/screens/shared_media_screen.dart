@@ -21,6 +21,7 @@ import '../widgets/voice_message_player.dart';
 import '../widgets/skeletons.dart';
 import '../widgets/auth_image.dart';
 import '../widgets/keep_alive_wrapper.dart';
+import '../widgets/markdown_message_text.dart';
 import '../main.dart';
 import 'fullscreen_image_viewer.dart';
 
@@ -112,7 +113,7 @@ class _SharedMediaScreenState extends State<SharedMediaScreen> {
   void _processLinks() {
     _linkMessages.clear();
     for (final msg in widget.messages) {
-      if (msg.text.contains(RegExp(r'https?://[^\s]+'))) {
+      if (extractHttpUrls(msg.text).isNotEmpty) {
         _linkMessages.add(msg);
       }
     }
@@ -583,9 +584,8 @@ class _SharedMediaScreenState extends State<SharedMediaScreen> {
         final msg = _linkMessages[idx];
         final senderText = msg.isOwn ? 'Вы' : 'Собеседник';
 
-        // Extract all URLs
-        final matches = RegExp(r'https?://[^\s]+').allMatches(msg.text);
-        final urls = matches.map((m) => m.group(0)!).toList();
+        final urls = extractHttpUrls(msg.text);
+        const linkColor = Colors.blue;
 
         return GestureDetector(
           onTap: () => widget.onNavigateToMessage(msg.id),
@@ -619,7 +619,7 @@ class _SharedMediaScreenState extends State<SharedMediaScreen> {
                     padding: const EdgeInsets.only(bottom: AppSpacing.xs),
                     child: Row(
                       children: [
-                        const Icon(Icons.link, color: Colors.blue, size: 18),
+                        const Icon(Icons.link, color: linkColor, size: 18),
                         gapW8,
                         Expanded(
                           child: GestureDetector(
@@ -627,8 +627,9 @@ class _SharedMediaScreenState extends State<SharedMediaScreen> {
                             child: Text(
                               url,
                               style: const TextStyle(
-                                color: Colors.blue,
+                                color: linkColor,
                                 decoration: TextDecoration.underline,
+                                decorationColor: linkColor,
                                 fontSize: 14,
                               ),
                               maxLines: 2,
