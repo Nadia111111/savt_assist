@@ -13,6 +13,7 @@ import 'auth/auth_page.dart';
 import 'screens/chat_screen.dart';
 import 'screens/project_cabinets_screen.dart';
 import 'screens/shu_detail_screen.dart';
+import 'utils/markdown_preview.dart';
 import 'utils/notification_navigation.dart';
 import 'screens/service_request_screen.dart';
 import 'screens/service_request_detail_screen.dart';
@@ -372,7 +373,7 @@ class _ControlPanelAppState extends State<ControlPanelApp> {
         await _backgroundLocalNotifications.show(
           id: title.hashCode ^ body.hashCode,
           title: title,
-          body: body,
+          body: stripMarkdownForPreview(body),
           notificationDetails: details,
           payload: jsonEncode(payloadData),
         );

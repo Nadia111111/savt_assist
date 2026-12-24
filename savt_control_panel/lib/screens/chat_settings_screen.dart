@@ -49,6 +49,7 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
   String? _customOwnColor;
   String? _customOtherColor;
   String? _customBotColor;
+  String? _customBotTextColor;
 
   @override
   void initState() {
@@ -227,6 +228,9 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
     if (data['bot_bubble_color'] != null) {
       _customBotColor = data['bot_bubble_color'].toString();
     }
+    if (data['bot_text_color'] != null) {
+      _customBotTextColor = data['bot_text_color'].toString();
+    }
   }
 
   void _onSettingChanged({bool immediate = false}) {
@@ -262,6 +266,7 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
       'own_bubble_color': _customOwnColor ?? _activePreset.ownBubbleHex,
       if (_customOtherColor != null) 'other_bubble_color': _customOtherColor,
       if (_customBotColor != null) 'bot_bubble_color': _customBotColor,
+      if (_customBotTextColor != null) 'bot_text_color': _customBotTextColor,
     };
 
     final Map<String, dynamic> serverPayload = {
@@ -276,6 +281,7 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
       'own_bubble_color': _customOwnColor ?? _activePreset.ownBubbleHex,
       if (_customOtherColor != null) 'other_bubble_color': _customOtherColor,
       if (_customBotColor != null) 'bot_bubble_color': _customBotColor,
+      if (_customBotTextColor != null) 'bot_text_color': _customBotTextColor,
     };
 
     try {

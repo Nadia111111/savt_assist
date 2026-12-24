@@ -39,6 +39,7 @@ import 'photo_preview_screen.dart';
 import 'shared_media_screen.dart';
 import '../services/user_events_service.dart';
 import '../widgets/bot_typing_indicator.dart';
+import '../widgets/markdown_message_text.dart';
 import '../models/chat_message.dart';
 import '../models/chat_theme_presets.dart';
 import '../widgets/telegram_doodle_pattern.dart';
@@ -988,17 +989,18 @@ Future<void> _deleteSelectedMessages() async {
     }
 
   Future<void> _launchURL(String urlString) async {
-    String targetUrl = urlString;
-    if (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://')) {
-      targetUrl = 'https://$targetUrl';
+    final trimmed = urlString.trim();
+    if (!isAllowedHttpUrl(trimmed)) {
+      _showError('Поддерживаются только ссылки http и https');
+      return;
     }
-    final uri = Uri.parse(targetUrl);
+    final uri = Uri.parse(trimmed);
     try {
       final success = await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (!success) {
         final fallbackSuccess = await launchUrl(uri, mode: LaunchMode.platformDefault);
         if (!fallbackSuccess) {
-          _showError('Не удалось открыть ссылку: $targetUrl');
+          _showError('Не удалось открыть ссылку: $trimmed');
         }
       }
     } catch (e) {
@@ -1093,69 +1095,20 @@ Future<void> _deleteSelectedMessages() async {
   }
 
   Widget _buildMessageTextWithLinks(String text, bool isOwn, ThemeData theme, Color textColor) {
-    final linkRegex = RegExp(r'https?://[^\s]+');
-    final matches = linkRegex.allMatches(text);
-    final double fontSize = _chatSettings['font_size'] != null 
+    final double fontSize = _chatSettings['font_size'] != null
         ? (double.tryParse(_chatSettings['font_size'].toString()) ?? PreferencesService.getFontSize())
         : PreferencesService.getFontSize();
 
-    if (matches.isEmpty) {
-      return Text(
-        text,
-        style: TextStyle(
-          color: textColor,
-          fontSize: fontSize,
-        ),
-      );
-    }
-    
-    final List<InlineSpan> spans = [];
-    int start = 0;
-    
-    final linkColor = textColor == Colors.white ? Colors.cyanAccent : const Color(0xFF054582);
-    
-    for (final match in matches) {
-      if (match.start > start) {
-        spans.add(TextSpan(
-          text: text.substring(start, match.start),
-          style: TextStyle(
-            color: textColor,
-            fontSize: fontSize,
-          ),
-        ));
-      }
-      
-      final urlString = match.group(0)!;
-      spans.add(WidgetSpan(
-        alignment: PlaceholderAlignment.middle,
-        child: GestureDetector(
-          onTap: () => _launchURL(urlString),
-          child: Text(
-            urlString,
-            style: TextStyle(
-              color: linkColor,
-              decoration: TextDecoration.underline,
-              fontSize: fontSize,
-            ),
-          ),
-        ),
-      ));
-      
-      start = match.end;
-    }
-    
-    if (start < text.length) {
-      spans.add(TextSpan(
-        text: text.substring(start),
-        style: TextStyle(
-          color: textColor,
-          fontSize: fontSize,
-        ),
-      ));
-    }
-    
-    return RichText(
-      text: TextSpan(children: spans),
+    final linkColor = textColor.computeLuminance() > 0.7
+        ? Colors.cyanAccent
+        : const Color(0xFF054582);
+
+    return MarkdownMessageText(
+      text: text,
+      textColor: textColor,
+      fontSize: fontSize,
+      linkColor: linkColor,
+      onLinkTap: _launchURL,
     );
   }
 
@@ -3521,6 +3474,7 @@ _buildSelectionActionBar(theme),
     final customOwnColor = _parseColor(_chatSettings['own_bubble_color']);
     final customOtherColor = _parseColor(_chatSettings['other_bubble_color']);
     final customBotColor = _parseColor(_chatSettings['bot_bubble_color']);
+    final customBotTextColor = _parseColor(_chatSettings['bot_text_color']);
 
     final myNameColorHex = _chatSettings['name_color']?.toString() ??
         PreferencesService.getNameColor();
@@ -3560,7 +3514,11 @@ _buildSelectionActionBar(theme),
 
     final textColor = msg.isOwn
         ? Colors.white
-        : (rawBubbleColor.computeLuminance() > 0.55 ? Colors.black87 : Colors.white);
+        : (isBot && customBotTextColor != null
+            ? customBotTextColor
+            : (rawBubbleColor.computeLuminance() > 0.55
+                ? Colors.black87
+                : Colors.white));
     final timeColor = textColor.withValues(alpha: 0.65);
 
     final double bubbleRadius = (_chatSettings['bubble_radius'] is num
@@ -4198,16 +4156,30 @@ _buildSelectionActionBar(theme),
                     ),
 
                   if (msg.text.isNotEmpty)
-                    Wrap(
-                      alignment: WrapAlignment.end,
-                      crossAxisAlignment: WrapCrossAlignment.end,
-                      spacing: 8,
-                      runSpacing: 2,
-                      children: [
-                        _buildMessageTextWithLinks(msg.text, msg.isOwn, theme, textColor),
-                        _buildTimeRow(msg, timeColor, textColor),
-                      ],
-                    )
+                    if (MarkdownMessageText.hasBlockStructure(msg.text))
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _buildMessageTextWithLinks(msg.text, msg.isOwn, theme, textColor),
+                          const SizedBox(height: 4),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: _buildTimeRow(msg, timeColor, textColor),
+                          ),
+                        ],
+                      )
+                    else
+                      Wrap(
+                        alignment: WrapAlignment.end,
+                        crossAxisAlignment: WrapCrossAlignment.end,
+                        spacing: 8,
+                        runSpacing: 2,
+                        children: [
+                          _buildMessageTextWithLinks(msg.text, msg.isOwn, theme, textColor),
+                          _buildTimeRow(msg, timeColor, textColor),
+                        ],
+                      )
                   else if (!msg.attachments.any((a) => !a.isLocation && !_isImageAttachment(a) && !_isVideoAttachment(a)) &&
                            !msg.attachments.any((a) => a.isLocation) &&
                            msg.voiceUrl == null &&

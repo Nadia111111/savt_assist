@@ -5,6 +5,7 @@ import '../theme/app_colors.dart';
 import '../services/notification_service.dart';
 import '../services/offline_service.dart';
 import '../utils/app_notifications.dart';
+import '../utils/markdown_preview.dart';
 import '../widgets/gradient_scaffold.dart';
 import '../widgets/skeletons.dart';
 import '../widgets/animated_card.dart';
@@ -751,7 +752,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  notification.body,
+                  stripMarkdownForPreview(notification.body),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),

@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'api_client.dart';
 import '../main.dart';
 import '../screens/navigation_container.dart';
+import '../utils/markdown_preview.dart';
 import 'package:app_badge_plus/app_badge_plus.dart';
 
 class PushService {
@@ -97,7 +98,7 @@ class PushService {
           if (title != null || body != null) {
             _showLocalNotification(
               title: title ?? 'Новое уведомление',
-              body: body ?? '',
+              body: stripMarkdownForPreview(body ?? ''),
               data: payloadData,
             );
           }

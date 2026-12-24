@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:dio/dio.dart';
 import 'package:sqflite/sqflite.dart';
+import '../utils/markdown_preview.dart';
 import 'api_client.dart';
 import 'db_service.dart';
 import 'offline_service.dart'; // Для кэширования через OfflineService
@@ -133,7 +134,7 @@ class ChatService {
   static String formatLastMessagePreview(Map<String, dynamic> chat) {
     final text = chat['last_message_text']?.toString().trim();
     if (text != null && text.isNotEmpty) {
-      return text;
+      return stripMarkdownForPreview(text);
     }
     if (chat['last_message_at'] != null) {
       final type = inferMessageAttachmentType(chat) ?? '';
