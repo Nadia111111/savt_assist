@@ -43,6 +43,7 @@ import 'widgets/connection_notification_wrapper.dart';
 import 'services/download_manager.dart';
 import 'services/app_theme.dart';
 import 'services/preferences_service.dart';
+import 'services/push_service.dart';
 import 'services/token_storage.dart';
 import 'services/api_client.dart';
 import 'services/auth_service.dart';
@@ -341,6 +342,10 @@ class _ControlPanelAppState extends State<ControlPanelApp> {
       FirebaseMessaging.onMessage.listen((RemoteMessage message) async {
         debugPrint('Foreground push received: ${message.data}');
         final payloadData = _mergeRemoteMessageNotification(message);
+        if (PushService.shouldSuppressForegroundPush(payloadData)) {
+          debugPrint('🔕 [main.dart] Подавлен foreground-пуш для открытого чата ${PushService.currentOpenChatId}');
+          return;
+        }
         if (payloadData['type']?.toString() == 'cabinet_request') {
           _refreshAfterCabinetRequestUpdate();
         }

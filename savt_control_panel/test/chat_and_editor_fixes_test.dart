@@ -839,4 +839,153 @@ void main() {
     expect(find.text('В ответ на'), findsOneWidget);
     expect(inputEditable().focusNode.hasFocus, isTrue);
   });
+
+  test('ChatService.getChatById and getMessages(afterId) behave per backend sync spec', () async {
+    int? capturedAfterId;
+    apiClient.dio.interceptors.insert(
+      0,
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.path == '/chats/901') {
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {'id': 901, 'chat_type': 'cabinet', 'cabinet_name': 'ШУ-901'},
+              ),
+            );
+          }
+          if (options.path == '/chats/903') {
+            return handler.reject(
+              DioException(
+                requestOptions: options,
+                type: DioExceptionType.badResponse,
+                response: Response(requestOptions: options, statusCode: 403),
+              ),
+            );
+          }
+          if (options.path == '/chats/904') {
+            return handler.reject(
+              DioException(
+                requestOptions: options,
+                type: DioExceptionType.badResponse,
+                response: Response(requestOptions: options, statusCode: 404),
+              ),
+            );
+          }
+          if (options.path == '/chats/901/messages') {
+            final rawAfter = options.queryParameters['after_id'];
+            capturedAfterId = rawAfter is num ? rawAfter.toInt() : int.tryParse('$rawAfter');
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: [
+                  {
+                    'id': 5002,
+                    'chat_id': 901,
+                    'sender_id': 2,
+                    'sender_name': 'Ася',
+                    'sender_role': 'bot',
+                    'text': 'Пропущенное сообщение',
+                    'created_at': '2026-12-28T10:02:00Z',
+                  },
+                ],
+              ),
+            );
+          }
+          handler.next(options);
+        },
+      ),
+    );
+
+    final chat = await chatService.getChatById(901);
+    expect(chat['id'], 901);
+    expect(chat['cabinet_name'], 'ШУ-901');
+
+    await expectLater(
+      () => chatService.getChatById(903),
+      throwsA(isA<ChatAccessException>().having((e) => e.statusCode, 'statusCode', 403)),
+    );
+    await expectLater(
+      () => chatService.getChatById(904),
+      throwsA(isA<ChatAccessException>().having((e) => e.statusCode, 'statusCode', 404)),
+    );
+
+    final missed = await chatService.getMessages(901, afterId: 5000, limit: 100);
+    expect(capturedAfterId, 5000);
+    expect(missed, isNotNull);
+    expect(missed!.single['id'], 5002);
+  });
+
+  testWidgets('ChatScreen inserts WS message.created without REST refetch, deduplicates, and handles chat.cleared',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: ChatScreen(chatId: '101')));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final initialFetchCount = messageFetchCountForChat101;
+    expect(initialFetchCount, 1);
+
+    userEventsService.onChatRoomEvent?.call(101, {
+      'type': 'message.created',
+      'chat_id': 101,
+      'data': {
+        'id': 3001,
+        'chat_id': 101,
+        'sender_id': 2,
+        'sender_name': 'Оператор',
+        'sender_role': 'operator',
+        'client_token': 'tok-ws-1',
+        'text': 'Мгновенное WS-сообщение',
+        'created_at': '2026-12-28T10:10:00Z',
+        'attachments': [],
+      },
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('Мгновенное WS-сообщение'), findsOneWidget);
+    // Не должно быть повторного полного GET /messages при обычном message.created
+    expect(messageFetchCountForChat101, initialFetchCount);
+
+    // Дубликат по client_token не создаёт вторую запись
+    userEventsService.onChatRoomEvent?.call(101, {
+      'type': 'message.created',
+      'chat_id': 101,
+      'data': {
+        'id': 3001,
+        'chat_id': 101,
+        'sender_id': 2,
+        'sender_name': 'Оператор',
+        'sender_role': 'operator',
+        'client_token': 'tok-ws-1',
+        'text': 'Мгновенное WS-сообщение',
+        'created_at': '2026-12-28T10:10:00Z',
+        'attachments': [],
+      },
+    });
+    await tester.pump();
+    expect(find.text('Мгновенное WS-сообщение'), findsOneWidget);
+
+    // chat.cleared очищает сообщения в UI
+    userEventsService.onChatRoomEvent?.call(101, {
+      'type': 'chat.cleared',
+      'chat_id': 101,
+      'data': {'id': 101},
+    });
+    await tester.pump();
+    expect(find.text('Мгновенное WS-сообщение'), findsNothing);
+  });
 }

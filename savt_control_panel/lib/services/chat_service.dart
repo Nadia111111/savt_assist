@@ -8,6 +8,16 @@ import 'api_client.dart';
 import 'db_service.dart';
 import 'offline_service.dart'; // Для кэширования через OfflineService
 
+class ChatAccessException implements Exception {
+  final int statusCode;
+  final String message;
+
+  const ChatAccessException(this.statusCode, this.message);
+
+  @override
+  String toString() => message;
+}
+
 class ChatService {
   final ApiClient _apiClient;
   final OfflineService _offlineService = OfflineService();
@@ -635,16 +645,131 @@ class ChatService {
     }
   }
 
+  /// Получить метаданные конкретного чата (`GET /chats/{chat_id}`) для прямого перехода из пуша/диплинка.
+  /// При 403 или 404 бросает [ChatAccessException].
+  Future<Map<String, dynamic>> getChatById(int chatId) async {
+    try {
+      final response = await _apiClient.dio.get('/chats/$chatId');
+      final raw = response.data;
+      if (raw is! Map) {
+        throw Exception('Некорректный формат ответа чата');
+      }
+      final chat = Map<String, dynamic>.from(raw);
+      await _resolveMissingLastMessageTypes([chat]);
+      await _upsertChatMetaInCache(chat);
+      return chat;
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      if (status == 403 || status == 404) {
+        throw ChatAccessException(status!, 'Чат недоступен или удалён');
+      }
+      if (e.type == DioExceptionType.connectionError ||
+          e.type == DioExceptionType.connectionTimeout ||
+          e.type == DioExceptionType.receiveTimeout) {
+        final cached = await _getCachedChatMetaById(chatId);
+        if (cached != null) return cached;
+      }
+      throw _handleError(e);
+    }
+  }
+
+  Future<Map<String, dynamic>?> _getCachedChatMetaById(int chatId) async {
+    try {
+      final cached = await _getCachedChats();
+      if (cached != null) {
+        for (final c in cached) {
+          final id = c['id'] is num
+              ? (c['id'] as num).toInt()
+              : int.tryParse(c['id']?.toString() ?? '');
+          if (id == chatId) return c;
+        }
+      }
+      if (!kIsWeb) {
+        final db = await DbService.instance.database;
+        final rows = await db.query(
+          'messages',
+          where: 'message_id = ?',
+          whereArgs: ['chat_meta_$chatId'],
+        );
+        if (rows.isNotEmpty) {
+          final dataStr = rows.first['data'] as String?;
+          if (dataStr != null) {
+            final parsed = jsonDecode(dataStr);
+            if (parsed is Map) return Map<String, dynamic>.from(parsed);
+          }
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> _upsertChatMetaInCache(Map<String, dynamic> chat) async {
+    try {
+      final chatId = chat['id'] is num
+          ? (chat['id'] as num).toInt()
+          : int.tryParse(chat['id']?.toString() ?? '');
+      if (chatId == null || chatId <= 0) return;
+
+      final cached = await _getCachedChats() ?? <Map<String, dynamic>>[];
+      final updated = List<Map<String, dynamic>>.from(cached);
+      final idx = updated.indexWhere((c) {
+        final id = c['id'] is num
+            ? (c['id'] as num).toInt()
+            : int.tryParse(c['id']?.toString() ?? '');
+        return id == chatId;
+      });
+      if (idx != -1) {
+        updated[idx] = chat;
+      } else {
+        updated.insert(0, chat);
+      }
+      await _offlineService.saveCache('user_chats', updated);
+
+      if (!kIsWeb) {
+        final db = await DbService.instance.database;
+        await db.insert(
+          'messages',
+          {
+            'message_id': 'chat_meta_$chatId',
+            'chat_id': chatId,
+            'data': jsonEncode(chat),
+            'created_at': DateTime.now().toIso8601String(),
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    } catch (_) {}
+  }
+
+  /// Удалить чат из локального кэша (при событии `chat.deleted`).
+  Future<void> removeChatFromCache(int chatId) async {
+    try {
+      final cached = await _getCachedChats();
+      if (cached != null && cached.isNotEmpty) {
+        final updated = cached.where((c) {
+          final id = c['id'] is num
+              ? (c['id'] as num).toInt()
+              : int.tryParse(c['id']?.toString() ?? '');
+          return id != chatId;
+        }).toList();
+        await _offlineService.saveCache('user_chats', updated);
+      }
+      await DbService.instance.deleteChatCache(chatId);
+    } catch (_) {}
+  }
+
   Future<List<Map<String, dynamic>>?> getMessages(
     int chatId, {
     int? beforeId,
     int? aroundId,
+    int? afterId,
     int limit = 30,
   }) async {
     try {
       final query = <String, dynamic>{'limit': limit};
       if (beforeId != null) query['before_id'] = beforeId;
       if (aroundId != null) query['around_id'] = aroundId;
+      if (afterId != null) query['after_id'] = afterId;
 
       final response = await _apiClient.dio.get(
         '/chats/$chatId/messages',
@@ -655,7 +780,15 @@ class ChatService {
       if (response.data == null) return null;
 
       final messages = _extractMessagesList(response.data);
-      if (beforeId == null) {
+      if (afterId != null) {
+        final newest = _pickNewestMessage(messages);
+        if (newest != null) {
+          _rememberFromMessageMap(chatId, newest);
+        }
+        for (final m in messages) {
+          await DbService.instance.upsertCachedMessage(chatId, m);
+        }
+      } else if (beforeId == null && aroundId == null) {
         final newest = _pickNewestMessage(messages);
         if (newest != null) {
           _rememberFromMessageMap(chatId, newest);
@@ -670,7 +803,7 @@ class ChatService {
         if (e.type == DioExceptionType.connectionError ||
             e.type == DioExceptionType.connectionTimeout ||
             e.type == DioExceptionType.receiveTimeout) {
-          if (beforeId == null) {
+          if (beforeId == null && afterId == null && aroundId == null) {
             return await DbService.instance.getCachedMessages(chatId);
           }
         }

@@ -121,7 +121,10 @@ void main() {
       expect(find.text('320.0 КБ'), findsOneWidget);
 
       // Tap the action button to confirm clear
-      await tester.tap(find.widgetWithText(TextButton, 'Очистить (320.0 КБ)'));
+      final clearBtn = find.widgetWithText(TextButton, 'Очистить кэш (320.0 КБ)');
+      await tester.ensureVisible(clearBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(clearBtn);
       await tester.pumpAndSettle();
 
       // Dialog should be dismissed and return clearedBytes = 320 KB (327680 bytes)

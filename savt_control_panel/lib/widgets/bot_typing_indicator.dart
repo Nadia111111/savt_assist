@@ -4,11 +4,13 @@ import 'package:flutter/material.dart';
 class BotTypingIndicator extends StatefulWidget {
   final String senderName;
   final String actionVerb;
+  final String? textOverride;
 
   const BotTypingIndicator({
     super.key,
     this.senderName = 'Ася',
     this.actionVerb = 'думает…',
+    this.textOverride,
   });
 
   @override
@@ -64,7 +66,7 @@ class _BotTypingIndicatorState extends State<BotTypingIndicator>
               _AnimatedDots(controller: _controller, color: theme.colorScheme.primary),
               const SizedBox(width: 8),
               Text(
-                '$name ${widget.actionVerb}',
+                widget.textOverride ?? '$name ${widget.actionVerb}',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                   fontWeight: FontWeight.w600,

@@ -50,8 +50,19 @@ class ChatTypingEvent {
   });
 
   bool get isBot => senderRole == 'bot';
-  String get actionVerb => isBot ? 'думает…' : 'печатает…';
-  String get displayText => '$senderName $actionVerb';
+  String get senderKey => isBot ? 'bot' : 'user_${userId ?? senderName}';
+  String get actionVerb => 'печатает...';
+  String get displayText => '$senderName печатает...';
+
+  /// Форматирует подпись для одного или нескольких печатающих участников.
+  static String formatTypingSummary(Iterable<ChatTypingEvent> activeTypers) {
+    final list = activeTypers.toList();
+    if (list.isEmpty) return '';
+    if (list.length == 1) {
+      return '${list.first.senderName} печатает...';
+    }
+    return '${list.first.senderName} и ещё ${list.length - 1} печатают...';
+  }
 
   static ChatTypingEvent? tryParse(
     Map<String, dynamic> event, {
@@ -341,6 +352,7 @@ class UserEventsService {
   bool get isChatsAccessRevoked => _isChatsAccessRevoked;
 
   void Function(Map<String, dynamic> data)? onChatUpdated;
+  void Function(int chatId)? onChatListDeleted;
   void Function(ChatTypingEvent event)? onChatListTyping;
   void Function()? onChatsDisconnected;
 
@@ -438,10 +450,21 @@ class UserEventsService {
               debugPrint('✅ [UserEvents:chats] connected');
               return;
             }
-            if (type == 'chat.typing' || type == 'bot.typing') {
+            if (type == 'chat.typing') {
               final parsed = ChatTypingEvent.tryParse(event);
               if (parsed != null) {
                 onChatListTyping?.call(parsed);
+              }
+              return;
+            }
+            if (type == 'bot.typing') {
+              // Игнорируем дубликат bot.typing в пользу единого события chat.typing
+              return;
+            }
+            if (type == 'chat.deleted') {
+              final deletedId = _extractEventChatId(event);
+              if (deletedId != null) {
+                onChatListDeleted?.call(deletedId);
               }
               return;
             }
@@ -450,7 +473,7 @@ class UserEventsService {
               final data = event['data'];
               if (data is Map<String, dynamic>) {
                 onChatUpdated?.call(data);
-              } else if (event is Map<String, dynamic>) {
+              } else {
                 onChatUpdated?.call(event);
               }
             }
@@ -528,6 +551,20 @@ class UserEventsService {
     _isChatRoomAccessRevoked = false;
     _activeChatRoomId = chatId;
     await _connectChatRoom(chatId);
+  }
+
+  static int? _extractEventChatId(
+    Map<String, dynamic> event, {
+    int? fallbackChatId,
+  }) {
+    final data = event['data'];
+    final rawId = event['chat_id'] ??
+        (data is Map ? (data['chat_id'] ?? data['id']) : null);
+    final parsed = rawId is num
+        ? rawId.toInt()
+        : int.tryParse(rawId?.toString() ?? '');
+    if (parsed != null && parsed > 0) return parsed;
+    return fallbackChatId;
   }
 
   /// Отправляет фрейм `{"type": "typing", "active": active}` в открытый сокет чата.
@@ -645,21 +682,19 @@ class UserEventsService {
             if (type == 'ping') return;
             if (type == 'connected') {
               debugPrint('✅ [UserEvents:chatRoom] connected chat=$chatId');
+              onChatRoomEvent?.call(chatId, event);
               return;
             }
-            if (type == 'chat.typing' || type == 'bot.typing') {
+            if (type == 'chat.typing') {
               final chatTyping =
                   ChatTypingEvent.tryParse(event, fallbackChatId: chatId);
               if (chatTyping != null) {
                 onChatTyping?.call(chatTyping);
               }
-              if (type == 'bot.typing') {
-                final parsed =
-                    BotTypingEvent.tryParse(event, fallbackChatId: chatId);
-                if (parsed != null) {
-                  onBotTyping?.call(parsed);
-                }
-              }
+              return;
+            }
+            if (type == 'bot.typing') {
+              // Игнорируем устаревший bot.typing, чтобы не дублировать chat.typing
               return;
             }
             onChatRoomEvent?.call(chatId, event);

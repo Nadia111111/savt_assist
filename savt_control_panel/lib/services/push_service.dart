@@ -13,6 +13,33 @@ import '../utils/markdown_preview.dart';
 import 'package:app_badge_plus/app_badge_plus.dart';
 
 class PushService {
+  /// ID открытого прямо сейчас экрана чата (`null`, если пользователь не на экране чата или приложение свёрнуто).
+  static int? currentOpenChatId;
+
+  /// Двойная страховка в foreground: подавляет локальный баннер и звук для `chat_message`,
+  /// если пользователь прямо сейчас находится в этом чате.
+  static bool shouldSuppressForegroundPush(
+    Map<String, dynamic> data, {
+    int? openChatId,
+  }) {
+    final activeChatId = openChatId ?? currentOpenChatId;
+    if (activeChatId == null || activeChatId <= 0) return false;
+
+    String? type = data['type']?.toString().trim();
+    dynamic rawChatId = data['chat_id'] ?? data['chatId'];
+    final nestedData = data['data'];
+    if (nestedData is Map) {
+      type ??= nestedData['type']?.toString().trim();
+      rawChatId ??= nestedData['chat_id'] ?? nestedData['chatId'];
+    }
+    if (type != 'chat_message') return false;
+
+    final pushChatId = rawChatId is num
+        ? rawChatId.toInt()
+        : int.tryParse(rawChatId?.toString().trim() ?? '');
+    return pushChatId != null && pushChatId == activeChatId;
+  }
+
   final ApiClient _apiClient;
   final FlutterLocalNotificationsPlugin _localNotifications = FlutterLocalNotificationsPlugin();
   static bool _isInitialized = false;
@@ -82,13 +109,16 @@ class PushService {
             }
           }
 
-          // In foreground, always display local notification so user sees the incoming notification
           final payloadData = Map<String, dynamic>.from(message.data);
           if (title != null && !payloadData.containsKey('title')) {
             payloadData['title'] = title;
           }
           if (body != null && !payloadData.containsKey('body')) {
             payloadData['body'] = body;
+          }
+          if (PushService.shouldSuppressForegroundPush(payloadData)) {
+            debugPrint('🔕 [PushService] Подавлен foreground-пуш для открытого чата ${PushService.currentOpenChatId}');
+            return;
           }
           if (payloadData['type']?.toString() == 'cabinet_request') {
             cabinetService.clearPendingCabinetAddRequest();

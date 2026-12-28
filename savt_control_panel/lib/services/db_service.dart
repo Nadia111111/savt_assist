@@ -141,12 +141,18 @@ class DbService {
       final db = await instance.database;
       final batch = db.batch();
       
-      // Удаляем старые, чтобы избежать дубликатов (простой вариант кэша)
-      batch.delete('messages', where: 'chat_id = ?', whereArgs: [chatId]);
+      // Удаляем старые сообщения (не затрагивая chat_meta_), чтобы избежать дубликатов
+      batch.delete(
+        'messages',
+        where: "chat_id = ? AND message_id NOT LIKE 'chat_meta_%'",
+        whereArgs: [chatId],
+      );
       
       for (var msg in messagesRaw) {
+        final msgId = msg['id']?.toString() ?? '';
+        if (msgId.isEmpty) continue;
         batch.insert('messages', {
-          'message_id': msg['id'].toString(),
+          'message_id': msgId,
           'chat_id': chatId,
           'data': jsonEncode(msg),
           'created_at': DateTime.now().toIso8601String(),
@@ -156,13 +162,66 @@ class DbService {
     } catch (_) {}
   }
 
+  Future<void> upsertCachedMessage(int chatId, Map<String, dynamic> msg) async {
+    if (kIsWeb) return;
+    try {
+      final msgId = msg['id']?.toString() ?? '';
+      if (msgId.isEmpty) return;
+      final db = await instance.database;
+      final existing = await db.query(
+        'messages',
+        where: 'chat_id = ? AND message_id = ?',
+        whereArgs: [chatId, msgId],
+      );
+      if (existing.isNotEmpty) {
+        await db.update(
+          'messages',
+          {'data': jsonEncode(msg)},
+          where: 'chat_id = ? AND message_id = ?',
+          whereArgs: [chatId, msgId],
+        );
+      } else {
+        await db.insert('messages', {
+          'message_id': msgId,
+          'chat_id': chatId,
+          'data': jsonEncode(msg),
+          'created_at': DateTime.now().toIso8601String(),
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> clearChatMessages(int chatId) async {
+    if (kIsWeb) return;
+    try {
+      final db = await instance.database;
+      await db.delete(
+        'messages',
+        where: "chat_id = ? AND message_id NOT LIKE 'chat_meta_%'",
+        whereArgs: [chatId],
+      );
+    } catch (_) {}
+  }
+
+  Future<void> deleteChatCache(int chatId) async {
+    if (kIsWeb) return;
+    try {
+      final db = await instance.database;
+      await db.delete(
+        'messages',
+        where: 'chat_id = ?',
+        whereArgs: [chatId],
+      );
+    } catch (_) {}
+  }
+
   Future<List<Map<String, dynamic>>?> getCachedMessages(int chatId) async {
     if (kIsWeb) return null;
     try {
       final db = await instance.database;
       final maps = await db.query(
         'messages',
-        where: 'chat_id = ?',
+        where: "chat_id = ? AND message_id NOT LIKE 'chat_meta_%'",
         whereArgs: [chatId],
       );
       if (maps.isEmpty) return null;

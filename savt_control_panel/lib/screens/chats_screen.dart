@@ -22,7 +22,8 @@ class ChatsScreen extends StatefulWidget {
   State<ChatsScreen> createState() => ChatsScreenState();
 }
 
-class ChatsScreenState extends State<ChatsScreen> with SingleTickerProviderStateMixin {
+class ChatsScreenState extends State<ChatsScreen>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   String _searchQuery = '';
   bool _isSearchExpanded = false;
   final FocusNode _searchFocusNode = FocusNode();
@@ -62,13 +63,14 @@ class ChatsScreenState extends State<ChatsScreen> with SingleTickerProviderState
   String _error = '';
   late TabController _tabController;
   int? _myUserId;
-  final Map<int, ChatTypingEvent> _typingByChatId = {};
-  final Map<int, Timer> _typingTimers = {};
+  final Map<int, Map<String, ChatTypingEvent>> _typingByChatId = {};
+  final Map<String, Timer> _typingTimers = {};
   void Function(Map<String, dynamic> data)? _prevOnChatUpdated;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     PreferencesService.chatListModeNotifier.addListener(_onListModeChanged);
     _tabController = TabController(length: 6, vsync: this);
     _tabController.addListener(() {
@@ -83,8 +85,126 @@ class ChatsScreenState extends State<ChatsScreen> with SingleTickerProviderState
     loadChats();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      _clearAllTyping();
+      userEventsService.stopChats();
+    } else if (state == AppLifecycleState.resumed) {
+      _resumeChatsEvents();
+    }
+  }
+
+  Future<void> _resumeChatsEvents() async {
+    try {
+      final token = await tokenStorage.getAccessToken();
+      if (token == null || token.isEmpty || !mounted) return;
+      await userEventsService.startChats();
+      await _syncChatsSilently();
+    } catch (_) {}
+  }
+
+  void _clearTypingForChat(int chatId, {bool notify = true}) {
+    final prefix = '$chatId:';
+    final keys = _typingTimers.keys.where((k) => k.startsWith(prefix)).toList();
+    for (final k in keys) {
+      _typingTimers.remove(k)?.cancel();
+    }
+    if (!_typingByChatId.containsKey(chatId)) return;
+    if (notify && mounted) {
+      setState(() => _typingByChatId.remove(chatId));
+    } else {
+      _typingByChatId.remove(chatId);
+    }
+  }
+
+  void _applyChatUpdatedPatch(int chatId, Map<String, dynamic> data) {
+    final idx = _chats.indexWhere((c) {
+      final cId = c['id'] is num
+          ? (c['id'] as num).toInt()
+          : int.tryParse(c['id']?.toString() ?? '');
+      return cId == chatId;
+    });
+    if (idx == -1) return;
+
+    final updated = Map<String, dynamic>.from(_chats[idx]);
+    for (final key in const [
+      'last_message_text',
+      'last_message',
+      'last_message_type',
+      'last_message_at',
+      'unread_count',
+      'is_pinned',
+      'isPinned',
+      'pinned',
+      'archived_at',
+      'bot_active',
+      'operator_requested',
+      'service_request_status',
+      'service_request_id',
+      'cabinet_name',
+      'project_name',
+    ]) {
+      if (data.containsKey(key)) {
+        updated[key] = data[key];
+      }
+    }
+    if (data.containsKey('last_message_text') && data['last_message_text'] == null) {
+      updated['last_message'] = null;
+      updated['last_message_type'] = null;
+      if (!data.containsKey('last_message_at')) {
+        updated['last_message_at'] = null;
+      }
+    }
+    if (mounted) {
+      setState(() {
+        _chats[idx] = updated;
+      });
+    }
+  }
+
+  Future<void> _syncChatsSilently() async {
+    try {
+      final token = await tokenStorage.getAccessToken();
+      if (token == null || token.isEmpty || !mounted) return;
+      final tabIndex = _tabController.index;
+      final chats = await chatService.getChats(
+        chatType: _getChatTypeForTab(tabIndex),
+        archived: tabIndex == 5,
+      );
+      if (mounted) {
+        setState(() {
+          _chats = chats;
+          _error = '';
+        });
+      }
+    } catch (_) {}
+  }
+
+  void _handleChatListDeleted(int chatId) {
+    _clearTypingForChat(chatId, notify: false);
+    chatService.removeChatFromCache(chatId);
+    if (!mounted) return;
+    setState(() {
+      _selectedChatIds.remove(chatId);
+      if (_selectedChatIds.isEmpty) {
+        _isSelectionMode = false;
+      }
+      _typingByChatId.remove(chatId);
+      _chats.removeWhere((c) {
+        final cId = c['id'] is num
+            ? (c['id'] as num).toInt()
+            : int.tryParse(c['id']?.toString() ?? '');
+        return cId == chatId;
+      });
+    });
+  }
+
   Future<void> _initChatsEvents() async {
     userEventsService.onChatListTyping = _handleChatListTyping;
+    userEventsService.onChatListDeleted = _handleChatListDeleted;
     userEventsService.onChatsDisconnected = _clearAllTyping;
     _prevOnChatUpdated = userEventsService.onChatUpdated;
     userEventsService.onChatUpdated = (data) {
@@ -95,12 +215,10 @@ class ChatsScreenState extends State<ChatsScreen> with SingleTickerProviderState
           ? rawId.toInt()
           : int.tryParse(rawId?.toString() ?? '');
       if (updatedId != null) {
-        _typingTimers.remove(updatedId)?.cancel();
-        if (_typingByChatId.containsKey(updatedId)) {
-          setState(() => _typingByChatId.remove(updatedId));
-        }
+        _clearTypingForChat(updatedId);
+        _applyChatUpdatedPatch(updatedId, data);
       }
-      loadChats();
+      _syncChatsSilently();
     };
 
     try {
@@ -135,19 +253,35 @@ class ChatsScreenState extends State<ChatsScreen> with SingleTickerProviderState
     if (event.userId != null && _myUserId != null && event.userId == _myUserId) {
       return;
     }
-    _typingTimers.remove(event.chatId)?.cancel();
+    final timerKey = '${event.chatId}:${event.senderKey}';
+    _typingTimers.remove(timerKey)?.cancel();
     if (event.active) {
       setState(() {
-        _typingByChatId[event.chatId] = event;
+        _typingByChatId.putIfAbsent(event.chatId, () => <String, ChatTypingEvent>{})[event.senderKey] = event;
       });
-      _typingTimers[event.chatId] = Timer(const Duration(seconds: 8), () {
-        _typingTimers.remove(event.chatId);
-        if (mounted && _typingByChatId.containsKey(event.chatId)) {
-          setState(() => _typingByChatId.remove(event.chatId));
+      _typingTimers[timerKey] = Timer(const Duration(seconds: 8), () {
+        _typingTimers.remove(timerKey);
+        if (!mounted) return;
+        final chatMap = _typingByChatId[event.chatId];
+        if (chatMap != null && chatMap.containsKey(event.senderKey)) {
+          setState(() {
+            chatMap.remove(event.senderKey);
+            if (chatMap.isEmpty) {
+              _typingByChatId.remove(event.chatId);
+            }
+          });
         }
       });
-    } else if (_typingByChatId.containsKey(event.chatId)) {
-      setState(() => _typingByChatId.remove(event.chatId));
+    } else {
+      final chatMap = _typingByChatId[event.chatId];
+      if (chatMap != null && chatMap.containsKey(event.senderKey)) {
+        setState(() {
+          chatMap.remove(event.senderKey);
+          if (chatMap.isEmpty) {
+            _typingByChatId.remove(event.chatId);
+          }
+        });
+      }
     }
   }
 
@@ -419,11 +553,13 @@ class ChatsScreenState extends State<ChatsScreen> with SingleTickerProviderState
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     for (final timer in _typingTimers.values) {
       timer.cancel();
     }
     _typingTimers.clear();
     userEventsService.onChatListTyping = null;
+    userEventsService.onChatListDeleted = null;
     userEventsService.onChatsDisconnected = null;
     userEventsService.onChatUpdated = _prevOnChatUpdated;
     userEventsService.stopChats();
@@ -683,8 +819,11 @@ class ChatsScreenState extends State<ChatsScreen> with SingleTickerProviderState
     final chatType = chat['chat_type'] as String? ?? '';
     final name = chat['cabinet_name'] ?? _getChatTypeName(chatType, chat);
     final lastMessage = _getLastMessagePreview(chat);
-    final ChatTypingEvent? typingEvent =
-        chatId != null ? _typingByChatId[chatId] : null;
+    final activeTypersMap = chatId != null ? _typingByChatId[chatId] : null;
+    final bool isTyping = activeTypersMap != null && activeTypersMap.isNotEmpty;
+    final String typingSummary = isTyping
+        ? ChatTypingEvent.formatTypingSummary(activeTypersMap.values)
+        : '';
     final lastTime = _formatTime(chat['last_message_at']);
     final bool isPinned = chat['is_pinned'] == true ||
         chat['isPinned'] == true ||
@@ -810,19 +949,19 @@ class ChatsScreenState extends State<ChatsScreen> with SingleTickerProviderState
                   ),
                    const SizedBox(height: AppSpacing.xs),
                    Text(
-                     typingEvent != null ? typingEvent.displayText : lastMessage,
+                     isTyping ? typingSummary : lastMessage,
                      style: TextStyle(
                          fontSize: 13,
                          height: 1.25,
-                         color: typingEvent != null
+                         color: isTyping
                              ? theme.colorScheme.primary
                              : (hasUnread
                                  ? theme.colorScheme.onSurface
                                  : theme.colorScheme.onSurfaceVariant),
-                         fontStyle: typingEvent != null
+                         fontStyle: isTyping
                              ? FontStyle.italic
                              : FontStyle.normal,
-                         fontWeight: typingEvent != null
+                         fontWeight: isTyping
                              ? FontWeight.w600
                              : (hasUnread ? FontWeight.w500 : FontWeight.normal)),
                      maxLines: isThreeLine ? 2 : 1,

@@ -108,6 +108,7 @@ class ChatMessage {
   final int? senderId;
   final String? senderName;
   final String? transcription;
+  final String? clientToken;
   final bool isPending;
   final bool isRead;
   final bool isDeleted;
@@ -127,6 +128,7 @@ class ChatMessage {
     this.senderId,
     this.senderName,
     this.transcription,
+    this.clientToken,
     this.isPending = false,
     this.isRead = false,
     this.isDeleted = false,
@@ -259,6 +261,7 @@ class ChatMessage {
       senderId: parsedSenderId,
       senderName: parsedSenderName,
       transcription: _parseTranscription(json['transcription']),
+      clientToken: json['client_token']?.toString(),
       isPending: json['is_pending'] == true || json['is_pending']?.toString() == '1' || json['is_pending']?.toString().toLowerCase() == 'true',
       isRead: isReadMsg,
       isDeleted: isDeletedMsg,
@@ -280,6 +283,7 @@ class ChatMessage {
     int? senderId,
     String? senderName,
     String? transcription,
+    String? clientToken,
     bool? isPending,
     bool? isRead,
     bool? isDeleted,
@@ -299,6 +303,7 @@ class ChatMessage {
       senderId: senderId ?? this.senderId,
       senderName: senderName ?? this.senderName,
       transcription: transcription ?? this.transcription,
+      clientToken: clientToken ?? this.clientToken,
       isPending: isPending ?? this.isPending,
       isRead: isRead ?? this.isRead,
       isDeleted: isDeleted ?? this.isDeleted,

@@ -38,6 +38,7 @@ import 'fullscreen_image_viewer.dart';
 import 'photo_preview_screen.dart';
 import 'shared_media_screen.dart';
 import '../services/user_events_service.dart';
+import '../services/push_service.dart';
 import '../widgets/bot_typing_indicator.dart';
 import '../widgets/markdown_message_text.dart';
 import '../utils/markdown_preview.dart';
@@ -60,7 +61,7 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final TextEditingController _messageController = TextEditingController();
   final FocusNode _focusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
@@ -113,24 +114,34 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _showEmojiPicker = false;
 
   bool _isBotActive = true;
-  bool _isBotTyping = false;
-  String _botTypingName = 'Ася';
-  Timer? _botTypingTimeoutTimer;
-  static const Duration _botTypingSafetyTimeout = Duration(seconds: 90);
-  String? _peerTypingName;
-  int? _peerTypingUserId;
-  Timer? _peerTypingTimeoutTimer;
-  static const Duration _peerTypingSafetyTimeout = Duration(seconds: 8);
+  final Map<String, ChatTypingEvent> _activeTypers = {};
+  final Map<String, Timer> _typerTimers = {};
+  static const Duration _typingSafetyTimeout = Duration(seconds: 8);
+  bool _hasRoomConnectedOnce = false;
+  bool _wsDisconnectedWhileBackground = false;
+  bool _isSyncingMissed = false;
+  bool _hasClosedForDeletedOrInaccessible = false;
+  int _clientTokenSeq = 0;
   bool _isMeTyping = false;
   DateTime? _lastTypingSentAt;
   Timer? _myTypingIdleTimer;
   void Function(Map<String, dynamic> data)? _prevOnChatUpdated;
 
+  bool get _isBotTyping => _activeTypers.containsKey('bot');
+  String get _botTypingName => _activeTypers['bot']?.senderName ?? 'Ася';
+  String get _typingDisplayText =>
+      ChatTypingEvent.formatTypingSummary(_activeTypers.values);
   bool get _isSendingBlockedByBot => _isBotTyping && _isBotActive;
+
+  String _nextClientToken() {
+    _clientTokenSeq++;
+    return 'ct_${DateTime.now().microsecondsSinceEpoch}_${_myUserId ?? 0}_$_clientTokenSeq';
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _focusNode.addListener(() {
       if (_focusNode.hasFocus && _showEmojiPicker) {
         setState(() => _showEmojiPicker = false);
@@ -143,6 +154,7 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     _realChatId = int.tryParse(widget.chatId) ?? 0;
     if (_realChatId > 0) {
+      PushService.currentOpenChatId = _realChatId;
       PreferencesService.saveLastChatId(_realChatId);
     }
     _loadInitialData();
@@ -184,14 +196,69 @@ class _ChatScreenState extends State<ChatScreen> {
     _initChatRoomEvents();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_realChatId <= 0 || _hasClosedForDeletedOrInaccessible) return;
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      _notifyTyping(false);
+      if (PushService.currentOpenChatId == _realChatId) {
+        PushService.currentOpenChatId = null;
+      }
+      if (!_wsDisconnectedWhileBackground) {
+        _wsDisconnectedWhileBackground = true;
+        userEventsService.stopChatRoom();
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      PushService.currentOpenChatId = _realChatId;
+      if (_wsDisconnectedWhileBackground) {
+        _wsDisconnectedWhileBackground = false;
+        userEventsService.startChatRoom(_realChatId);
+        _syncMissedMessagesAfterId();
+      }
+    }
+  }
+
   void _initChatRoomEvents() {
     userEventsService.onBotTyping = _handleBotTypingEvent;
     userEventsService.onChatTyping = _handleChatTypingEvent;
     userEventsService.onChatRoomEvent = (chatId, event) {
       if (chatId != _realChatId || !mounted) return;
       final type = event['type']?.toString();
-      if (type == 'message.created' || type == 'chat.updated') {
-        _pollOnceAfterEvent();
+      if (type == 'connected') {
+        if (_hasRoomConnectedOnce) {
+          _syncMissedMessagesAfterId();
+        } else {
+          _hasRoomConnectedOnce = true;
+        }
+        return;
+      }
+      if (type == 'message.created') {
+        _handleIncomingMessageCreatedEvent(event);
+        return;
+      }
+      if (type == 'chat.deleted') {
+        _handleChatDeletedEvent();
+        return;
+      }
+      if (type == 'chat.cleared') {
+        _handleChatClearedEvent();
+        return;
+      }
+      if (type == 'message.updated' || type == 'message.edited') {
+        _handleIncomingMessageUpdatedEvent(event);
+        return;
+      }
+      if (type == 'message.deleted') {
+        _handleIncomingMessageDeletedEvent(event);
+        return;
+      }
+      if (type == 'chat.updated') {
+        final data = event['data'];
+        if (data is Map) {
+          _applyChatUpdatedPayload(Map<String, dynamic>.from(data));
+        }
       }
     };
     _prevOnChatUpdated = userEventsService.onChatUpdated;
@@ -202,83 +269,100 @@ class _ChatScreenState extends State<ChatScreen> {
       final updatedId = rawId is num
           ? rawId.toInt()
           : int.tryParse(rawId?.toString() ?? '');
-      if (updatedId == _realChatId && data.containsKey('bot_active')) {
-        final nextBotActive = data['bot_active'] == true;
-        if (nextBotActive != _isBotActive) {
-          setState(() {
-            _isBotActive = nextBotActive;
-            if (!_isBotActive) {
-              _isBotTyping = false;
-              _botTypingTimeoutTimer?.cancel();
-            }
-          });
-        }
+      if (updatedId == _realChatId) {
+        _applyChatUpdatedPayload(data);
       }
     };
   }
 
-  void _handleBotTypingEvent(BotTypingEvent event) {
-    if (!mounted || event.chatId != _realChatId) return;
-    _botTypingTimeoutTimer?.cancel();
-    if (event.active) {
+  void _applyChatUpdatedPayload(Map<String, dynamic> data) {
+    if (!mounted) return;
+    bool changed = false;
+    bool nextBotActive = _isBotActive;
+    bool nextArchived = _isChatArchived;
+
+    if (data.containsKey('bot_active')) {
+      nextBotActive = data['bot_active'] == true;
+      if (nextBotActive != _isBotActive) changed = true;
+    }
+    if (data.containsKey('archived_at') || data.containsKey('archived')) {
+      nextArchived = data['archived'] == true || data['archived_at'] != null;
+      if (nextArchived != _isChatArchived) changed = true;
+    }
+    if (changed) {
       setState(() {
-        _isBotTyping = true;
-        _botTypingName = event.senderName;
-      });
-      _botTypingTimeoutTimer = Timer(_botTypingSafetyTimeout, () {
-        if (mounted && _isBotTyping) {
-          setState(() => _isBotTyping = false);
+        _isBotActive = nextBotActive;
+        _isChatArchived = nextArchived;
+        if (!_isBotActive) {
+          _removeTyperByKey('bot');
         }
       });
-    } else if (_isBotTyping) {
-      setState(() => _isBotTyping = false);
     }
+  }
+
+  void _clearAllTypers() {
+    for (final timer in _typerTimers.values) {
+      timer.cancel();
+    }
+    _typerTimers.clear();
+    _activeTypers.clear();
+  }
+
+  void _removeTyperByKey(String key) {
+    _typerTimers.remove(key)?.cancel();
+    _activeTypers.remove(key);
+  }
+
+  void _clearTypingForIncomingMessage(ChatMessage msg) {
+    if (msg.isOwn) return;
+    final bool looksLikeBot =
+        msg.senderId == null || msg.senderId == 0;
+    if (looksLikeBot && _activeTypers.containsKey('bot')) {
+      _removeTyperByKey('bot');
+      return;
+    }
+    if (msg.senderId != null && msg.senderId! > 0) {
+      _removeTyperByKey('user_${msg.senderId}');
+    }
+  }
+
+  void _handleBotTypingEvent(BotTypingEvent event) {
+    if (!mounted || event.chatId != _realChatId) return;
+    _handleChatTypingEvent(
+      ChatTypingEvent(
+        chatId: event.chatId,
+        active: event.active,
+        senderName: event.senderName,
+        senderRole: 'bot',
+      ),
+    );
   }
 
   void _handleChatTypingEvent(ChatTypingEvent event) {
     if (!mounted || event.chatId != _realChatId) return;
-    // Свои события отфильтровываем по user_id
+    // Игнорируем собственные события по data.user_id == currentUser.id
     if (event.userId != null && _myUserId != null && event.userId == _myUserId) {
       return;
     }
 
-    if (event.isBot) {
-      _handleBotTypingEvent(
-        BotTypingEvent(
-          chatId: event.chatId,
-          active: event.active,
-          senderName: event.senderName,
-        ),
-      );
-      return;
-    }
-
-    _peerTypingTimeoutTimer?.cancel();
+    final key = event.senderKey;
+    _typerTimers.remove(key)?.cancel();
     if (event.active) {
       setState(() {
-        _peerTypingName = event.senderName;
-        _peerTypingUserId = event.userId;
+        _activeTypers[key] = event;
       });
-      _peerTypingTimeoutTimer = Timer(_peerTypingSafetyTimeout, () {
-        if (mounted && _peerTypingName != null) {
-          setState(() {
-            _peerTypingName = null;
-            _peerTypingUserId = null;
-          });
+      _typerTimers[key] = Timer(_typingSafetyTimeout, () {
+        _typerTimers.remove(key);
+        if (mounted && _activeTypers.containsKey(key)) {
+          setState(() => _activeTypers.remove(key));
         }
       });
-    } else if (_peerTypingName != null &&
-        (_peerTypingUserId == null ||
-            event.userId == null ||
-            _peerTypingUserId == event.userId)) {
-      setState(() {
-        _peerTypingName = null;
-        _peerTypingUserId = null;
-      });
+    } else if (_activeTypers.containsKey(key)) {
+      setState(() => _activeTypers.remove(key));
     }
   }
 
-  void _notifyTyping(bool active) {
+  void _notifyTyping(bool active, {bool sendRemote = true}) {
     if (_realChatId <= 0 || _isChatArchived) return;
     if (active) {
       _myTypingIdleTimer?.cancel();
@@ -288,11 +372,12 @@ class _ChatScreenState extends State<ChatScreen> {
       final now = DateTime.now();
       if (_isMeTyping &&
           _lastTypingSentAt != null &&
-          now.difference(_lastTypingSentAt!) < const Duration(seconds: 2)) {
+          now.difference(_lastTypingSentAt!) < const Duration(milliseconds: 2500)) {
         return;
       }
       _isMeTyping = true;
       _lastTypingSentAt = now;
+      if (!sendRemote) return;
       final sentOverWs =
           userEventsService.sendChatTypingFrame(_realChatId, active: true);
       if (!sentOverWs) {
@@ -304,6 +389,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (!_isMeTyping) return;
       _isMeTyping = false;
       _lastTypingSentAt = null;
+      if (!sendRemote) return;
       final sentOverWs =
           userEventsService.sendChatTypingFrame(_realChatId, active: false);
       if (!sentOverWs) {
@@ -312,45 +398,259 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  Future<void> _pollOnceAfterEvent() async {
-    if (_realChatId <= 0 || !mounted) return;
+  Map<String, dynamic>? _extractWsMessageMap(Map<String, dynamic> event) {
+    final data = event['data'];
+    if (data is Map) {
+      if (data['message'] is Map) {
+        return Map<String, dynamic>.from(data['message'] as Map);
+      }
+      return Map<String, dynamic>.from(data);
+    }
+    if (event['message'] is Map) {
+      return Map<String, dynamic>.from(event['message'] as Map);
+    }
+    if (event.containsKey('id')) {
+      return Map<String, dynamic>.from(event);
+    }
+    return null;
+  }
+
+  ChatMessage _attachReplyPreviewIfNeeded(
+    ChatMessage msg, {
+    List<ChatMessage> extraPool = const [],
+  }) {
+    if (msg.replyTo != null || msg.replyToId == null) return msg;
+    final replyMsg = [..._messages, ...extraPool].firstWhere(
+      (m) => m.id == msg.replyToId,
+      orElse: () => ChatMessage(
+        id: msg.replyToId!,
+        text: 'Сообщение',
+        isOwn: false,
+        time: '',
+      ),
+    );
+    return msg.copyWith(replyTo: replyMsg);
+  }
+
+  void _handleIncomingMessageCreatedEvent(Map<String, dynamic> event) {
+    final rawMap = _extractWsMessageMap(event);
+    if (rawMap == null || !mounted) return;
+    final parsed = _enrichMessageReactions(
+      ChatMessage.fromJson(rawMap, _myUserId ?? 0),
+    );
+    if (parsed.isDeleted ||
+        (parsed.id.isNotEmpty && _deletedMessageIds.contains(parsed.id))) {
+      return;
+    }
+
+    bool insertedNew = false;
+    setState(() {
+      _clearTypingForIncomingMessage(parsed);
+      final idxById = parsed.id.isNotEmpty
+          ? _messages.indexWhere((m) => m.id == parsed.id)
+          : -1;
+      final idxByToken = (idxById == -1 &&
+              parsed.clientToken != null &&
+              parsed.clientToken!.isNotEmpty)
+          ? _messages.indexWhere((m) => m.clientToken == parsed.clientToken)
+          : -1;
+      final existingIdx = idxById != -1 ? idxById : idxByToken;
+      final enrichedMsg = _attachReplyPreviewIfNeeded(parsed);
+
+      if (existingIdx != -1) {
+        final existing = _messages[existingIdx];
+        _messages[existingIdx] = enrichedMsg.copyWith(
+          replyTo: enrichedMsg.replyTo ?? existing.replyTo,
+          clientToken: enrichedMsg.clientToken ?? existing.clientToken,
+          isPending: false,
+        );
+      } else {
+        _messages.insert(0, enrichedMsg);
+        insertedNew = true;
+      }
+    });
+
+    DbService.instance.upsertCachedMessage(_realChatId, rawMap);
+
+    if (insertedNew && !parsed.isOwn) {
+      HapticFeedback.lightImpact();
+      chatService.markAsRead(_realChatId);
+    }
+  }
+
+  void _handleIncomingMessageUpdatedEvent(Map<String, dynamic> event) {
+    final rawMap = _extractWsMessageMap(event);
+    if (rawMap == null || !mounted) return;
+    final parsed = _enrichMessageReactions(
+      ChatMessage.fromJson(rawMap, _myUserId ?? 0),
+    );
+    final idx = _messages.indexWhere((m) => m.id == parsed.id);
+    if (idx != -1) {
+      setState(() {
+        final existing = _messages[idx];
+        _messages[idx] = existing.copyWith(
+          text: parsed.text,
+          isEdited: parsed.isEdited,
+          reactions: parsed.reactions.isNotEmpty ? parsed.reactions : existing.reactions,
+          isRead: parsed.isRead,
+          transcription: parsed.transcription ?? existing.transcription,
+        );
+      });
+    }
+    DbService.instance.upsertCachedMessage(_realChatId, rawMap);
+  }
+
+  void _handleIncomingMessageDeletedEvent(Map<String, dynamic> event) {
+    final data = event['data'];
+    final rawId = event['message_id'] ??
+        (data is Map ? (data['message_id'] ?? data['id']) : null);
+    final msgId = rawId?.toString() ?? '';
+    if (msgId.isEmpty || !mounted) return;
+    _deletedMessageIds.add(msgId);
+    setState(() {
+      _messages.removeWhere((m) => m.id == msgId);
+      _pinnedMessages.removeWhere((m) => m.id == msgId);
+    });
+    DbService.instance.deleteCachedMessage(_realChatId, msgId);
+  }
+
+  void _handleChatDeletedEvent() {
+    if (_hasClosedForDeletedOrInaccessible || !mounted) return;
+    _hasClosedForDeletedOrInaccessible = true;
+    _pollingTimer?.cancel();
+    _notifyTyping(false, sendRemote: false);
+    _clearAllTypers();
+    if (PushService.currentOpenChatId == _realChatId) {
+      PushService.currentOpenChatId = null;
+    }
+    userEventsService.stopChatRoom();
+    if (_realChatId > 0) {
+      chatService.removeChatFromCache(_realChatId);
+    }
+    AppNotifications.show(context, 'Чат удалён');
+    _exitChatScreenToChats();
+  }
+
+  void _handleChatClearedEvent() {
+    if (!mounted) return;
+    setState(() {
+      _messages.clear();
+      _pinnedMessages.clear();
+      _currentPinnedIndex = 0;
+      _clearAllTypers();
+    });
+    if (_realChatId > 0) {
+      DbService.instance.clearChatMessages(_realChatId);
+    }
+  }
+
+  void _exitChatScreenToChats() {
+    if (!mounted) return;
+    final nav = Navigator.of(context);
+    if (nav.canPop()) {
+      nav.pop();
+    } else {
+      nav.pushReplacementNamed('/chats');
+    }
+  }
+
+  int? _latestKnownServerMessageId() {
+    int? maxId;
+    for (final m in _messages) {
+      if (m.isPending || m.id.startsWith('temp_')) continue;
+      final parsed = int.tryParse(m.id);
+      if (parsed != null && parsed > 0) {
+        if (maxId == null || parsed > maxId) {
+          maxId = parsed;
+        }
+      }
+    }
+    return maxId;
+  }
+
+  Future<void> _syncMissedMessagesAfterId() async {
+    if (_realChatId <= 0 || !mounted || _isSyncingMissed) return;
+    _isSyncingMissed = true;
     try {
-      final rawMessages = await chatService.getMessages(_realChatId, limit: 20);
+      final lastId = _latestKnownServerMessageId();
+      final rawMessages = await chatService.getMessages(
+        _realChatId,
+        afterId: lastId,
+        limit: 100,
+      );
       if (rawMessages == null || rawMessages.isEmpty || !mounted) return;
+
       final activeRaw = rawMessages
           .where((m) {
             final msgId = m['id']?.toString() ?? '';
             return m['deleted_at'] == null &&
                 !_deletedMessageIds.contains(msgId);
           })
-          .map((m) => Map<String, dynamic>.from(m as Map))
+          .map((m) => Map<String, dynamic>.from(m))
           .toList();
+
       final parsedIncoming =
           activeRaw.map((m) => ChatMessage.fromJson(m, _myUserId ?? 0)).toList();
-      final newMessages = <ChatMessage>[];
-      for (final incoming in parsedIncoming) {
-        final enriched = _enrichMessageReactions(incoming);
-        if (!_messages.any((m) => m.id == enriched.id) &&
-            !enriched.isDeleted &&
-            !_deletedMessageIds.contains(enriched.id)) {
-          newMessages.add(enriched);
-        }
-      }
-      if (newMessages.isNotEmpty && mounted) {
-        final clearPeerTyping = _peerTypingName != null &&
-            newMessages.any((m) =>
-                !m.isOwn &&
-                (_peerTypingUserId == null || m.senderId == _peerTypingUserId));
-        setState(() {
-          _messages.insertAll(0, newMessages);
-          if (clearPeerTyping) {
-            _peerTypingName = null;
-            _peerTypingUserId = null;
-            _peerTypingTimeoutTimer?.cancel();
+
+      bool hasNewIncomingFromOther = false;
+      bool changed = false;
+
+      setState(() {
+        for (final rawParsed in parsedIncoming) {
+          final enriched = _attachReplyPreviewIfNeeded(
+            _enrichMessageReactions(rawParsed),
+            extraPool: parsedIncoming,
+          );
+          if (enriched.isDeleted || _deletedMessageIds.contains(enriched.id)) {
+            continue;
           }
-        });
+
+          final idxById = enriched.id.isNotEmpty
+              ? _messages.indexWhere((m) => m.id == enriched.id)
+              : -1;
+          final idxByToken = (idxById == -1 &&
+                  enriched.clientToken != null &&
+                  enriched.clientToken!.isNotEmpty)
+              ? _messages.indexWhere((m) => m.clientToken == enriched.clientToken)
+              : -1;
+          final existingIdx = idxById != -1 ? idxById : idxByToken;
+
+          if (existingIdx != -1) {
+            final existing = _messages[existingIdx];
+            _messages[existingIdx] = enriched.copyWith(
+              replyTo: enriched.replyTo ?? existing.replyTo,
+              clientToken: enriched.clientToken ?? existing.clientToken,
+              isPending: false,
+            );
+            changed = true;
+          } else {
+            _messages.add(enriched);
+            _clearTypingForIncomingMessage(enriched);
+            changed = true;
+            if (!enriched.isOwn) {
+              hasNewIncomingFromOther = true;
+            }
+          }
+        }
+
+        if (changed) {
+          _messages.sort((a, b) {
+            if (a.isPending != b.isPending) return a.isPending ? -1 : 1;
+            final aId = int.tryParse(a.id) ?? 0;
+            final bId = int.tryParse(b.id) ?? 0;
+            return bId.compareTo(aId);
+          });
+        }
+      });
+
+      if (hasNewIncomingFromOther) {
+        HapticFeedback.lightImpact();
+        await chatService.markAsRead(_realChatId);
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _isSyncingMissed = false;
+    }
   }
 
   void _suppressKeyboardForAttachmentFlow() {
@@ -732,6 +1032,11 @@ class _ChatScreenState extends State<ChatScreen> {
         _realChatId = int.tryParse(widget.chatId) ?? 0;
       }
 
+      if (_realChatId > 0) {
+        PushService.currentOpenChatId = _realChatId;
+        PreferencesService.saveLastChatId(_realChatId);
+      }
+
       void extractMyName(dynamic data) {
         if (data is! Map) return;
         final lName = data['last_name']?.toString()?.trim();
@@ -805,29 +1110,25 @@ class _ChatScreenState extends State<ChatScreen> {
         }
       }
 
-      List<dynamic> chats = [];
-      try {
-        chats = await chatService.getChats();
-        final foundActive = chats.any((c) {
-          final idVal = c['id'];
-          final parsedId = idVal is num ? idVal.toInt() : int.tryParse(idVal?.toString() ?? '');
-          return parsedId == _realChatId;
-        });
-        if (!foundActive) {
-          final archivedChats = await chatService.getChats(archived: true);
-          chats = [...chats, ...archivedChats];
+      Map<String, dynamic> chat = <String, dynamic>{};
+      if (_realChatId > 0) {
+        try {
+          chat = await chatService.getChatById(_realChatId);
+        } on ChatAccessException catch (e) {
+          if (PushService.currentOpenChatId == _realChatId) {
+            PushService.currentOpenChatId = null;
+          }
+          userEventsService.stopChatRoom();
+          if (mounted) {
+            _hasClosedForDeletedOrInaccessible = true;
+            AppNotifications.show(context, e.message);
+            _exitChatScreenToChats();
+          }
+          return;
+        } catch (e) {
+          debugPrint('Failed to load chat metadata via GET /chats/$_realChatId: $e');
         }
-      } catch (e) {
-        debugPrint('Failed to load chats: $e');
       }
-      final chat = chats.firstWhere(
-        (c) {
-          final idVal = c['id'];
-          final parsedId = idVal is num ? idVal.toInt() : int.tryParse(idVal?.toString() ?? '');
-          return parsedId == _realChatId;
-        },
-        orElse: () => <String, dynamic>{},
-      );
       _chatDetail = chat;
       _isChatArchived = chat['archived'] == true || chat['archived_at'] != null;
       _isBotActive =
@@ -911,7 +1212,7 @@ class _ChatScreenState extends State<ChatScreen> {
       }
 
 
-      if (_realChatId > 0) {
+      if (_realChatId > 0 && !_hasClosedForDeletedOrInaccessible) {
         _startMessagePolling();
         userEventsService.startChatRoom(_realChatId);
       }
@@ -940,6 +1241,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     if (kIsWeb) {
       try {
         BrowserContextMenu.enableContextMenu();
@@ -948,10 +1250,12 @@ class _ChatScreenState extends State<ChatScreen> {
     WebPasteListener.dispose();
     _messageKeys.clear();
     _pollingTimer?.cancel();
-    _botTypingTimeoutTimer?.cancel();
-    _peerTypingTimeoutTimer?.cancel();
+    _clearAllTypers();
     _myTypingIdleTimer?.cancel();
     _notifyTyping(false);
+    if (_realChatId > 0 && PushService.currentOpenChatId == _realChatId) {
+      PushService.currentOpenChatId = null;
+    }
     userEventsService.onBotTyping = null;
     userEventsService.onChatTyping = null;
     userEventsService.onChatRoomEvent = null;
@@ -1270,7 +1574,7 @@ Future<void> _deleteSelectedMessages() async {
 
     final text = _messageController.text.trim();
     if (text.isEmpty && _editingMessage == null) return;
-    _notifyTyping(false);
+    _notifyTyping(false, sendRemote: false);
     if (text.length > 4000) {
       _showError('Длина сообщения не должна превышать 4000 символов');
       return;
@@ -1326,11 +1630,19 @@ Future<void> _deleteSelectedMessages() async {
 
       try {
         final replyId = _replyTo != null ? int.tryParse(_replyTo!.id) : null;
-        final res = await chatService.sendTextMessage(_realChatId, text, replyToId: replyId);
+        final token = _nextClientToken();
+        final res = await chatService.sendTextMessage(
+          _realChatId,
+          text,
+          replyToId: replyId,
+          clientToken: token,
+        );
         _updateLastMessageInCache(text, timestamp: res['created_at']?.toString());
         final isScrolledUp = _scrollController.hasClients && _scrollController.offset > 150;
         setState(() {
-          final newMsg = ChatMessage.fromJson(res, _myUserId ?? 0);
+          final newMsg = ChatMessage.fromJson(res, _myUserId ?? 0).copyWith(
+            clientToken: res['client_token']?.toString() ?? token,
+          );
           _upsertSentMessage(
             _replyTo != null ? newMsg.copyWith(replyTo: _replyTo) : newMsg,
             incrementUnreadIfScrolled: isScrolledUp,
@@ -1796,9 +2108,15 @@ Future<void> _deleteSelectedMessages() async {
   }
 
   void _upsertSentMessage(ChatMessage msg, {bool incrementUnreadIfScrolled = false}) {
-    final existingIndex = msg.id.isNotEmpty
+    final idxById = msg.id.isNotEmpty
         ? _messages.indexWhere((m) => m.id == msg.id)
         : -1;
+    final idxByToken = (idxById == -1 &&
+            msg.clientToken != null &&
+            msg.clientToken!.isNotEmpty)
+        ? _messages.indexWhere((m) => m.clientToken == msg.clientToken)
+        : -1;
+    final existingIndex = idxById != -1 ? idxById : idxByToken;
     if (existingIndex != -1) {
       _messages[existingIndex] = msg;
     } else {
@@ -1843,14 +2161,23 @@ Future<void> _deleteSelectedMessages() async {
           'mime_type': 'audio/m4a'
         }];
         final replyId = _replyTo != null ? int.tryParse(_replyTo!.id) : null;
-        final res = await chatService.sendMessageWithAttachments(_realChatId, '', atts, replyToId: replyId);
+        final token = _nextClientToken();
+        final res = await chatService.sendMessageWithAttachments(
+          _realChatId,
+          '',
+          atts,
+          replyToId: replyId,
+          clientToken: token,
+        );
         _updateLastMessageInCache(
           '',
           messageType: 'voice',
           timestamp: res['created_at']?.toString(),
         );
         setState(() {
-          final newMsg = ChatMessage.fromJson(res, _myUserId ?? 0);
+          final newMsg = ChatMessage.fromJson(res, _myUserId ?? 0).copyWith(
+            clientToken: res['client_token']?.toString() ?? token,
+          );
           final hasAudioAtt = newMsg.attachments.any(_isAudioAttachment);
           final updatedMsg = newMsg.copyWith(
             voicePath: hasAudioAtt ? null : path,
@@ -2089,11 +2416,13 @@ Future<void> _deleteSelectedMessages() async {
       ];
       final replyId = _replyTo != null ? int.tryParse(_replyTo!.id) : null;
       final cleanText = text.trim();
+      final token = _nextClientToken();
       final res = await chatService.sendMessageWithAttachments(
         _realChatId,
         cleanText,
         atts,
         replyToId: replyId,
+        clientToken: token,
       );
       _updateLastMessageInCache(
         cleanText,
@@ -2101,7 +2430,9 @@ Future<void> _deleteSelectedMessages() async {
         timestamp: res['created_at']?.toString(),
       );
       setState(() {
-        final newMsg = ChatMessage.fromJson(res, _myUserId ?? 0);
+        final newMsg = ChatMessage.fromJson(res, _myUserId ?? 0).copyWith(
+          clientToken: res['client_token']?.toString() ?? token,
+        );
         _upsertSentMessage(_replyTo != null ? newMsg.copyWith(replyTo: _replyTo) : newMsg);
         _replyTo = null;
       });
@@ -2380,11 +2711,13 @@ Future<void> _deleteSelectedMessages() async {
           _realChatId = targetChatId;
         } catch (_) {}
       }
+      final token = _nextClientToken();
       final res = await chatService.sendMessageWithAttachments(
         targetChatId,
         messageText,
         atts,
         replyToId: replyId,
+        clientToken: token,
       );
       _updateLastMessageInCache(
         messageText,
@@ -2392,7 +2725,9 @@ Future<void> _deleteSelectedMessages() async {
         timestamp: res['created_at']?.toString(),
       );
       setState(() {
-        final newMsg = ChatMessage.fromJson(res, _myUserId ?? 0);
+        final newMsg = ChatMessage.fromJson(res, _myUserId ?? 0).copyWith(
+          clientToken: res['client_token']?.toString() ?? token,
+        );
         _upsertSentMessage(_replyTo != null ? newMsg.copyWith(replyTo: _replyTo) : newMsg);
         _replyTo = null;
       });
@@ -2539,11 +2874,13 @@ Future<void> _deleteSelectedMessages() async {
       ];
 
       final replyId = _replyTo != null ? int.tryParse(_replyTo!.id) : null;
+      final token = _nextClientToken();
       final res = await chatService.sendMessageWithAttachments(
         _realChatId,
         '',
         atts,
         replyToId: replyId,
+        clientToken: token,
       );
       _updateLastMessageInCache(
         '',
@@ -2552,7 +2889,9 @@ Future<void> _deleteSelectedMessages() async {
       );
 
       setState(() {
-        final newMsg = ChatMessage.fromJson(res, _myUserId ?? 0);
+        final newMsg = ChatMessage.fromJson(res, _myUserId ?? 0).copyWith(
+          clientToken: res['client_token']?.toString() ?? token,
+        );
         _upsertSentMessage(_replyTo != null ? newMsg.copyWith(replyTo: _replyTo) : newMsg);
         _replyTo = null;
       });
@@ -3023,11 +3362,9 @@ Future<void> _deleteSelectedMessages() async {
                         overflow: TextOverflow.ellipsis,
                       ),
                       Text(
-                        _isBotTyping
-                            ? '$_botTypingName думает…'
-                            : (_peerTypingName != null
-                                ? '$_peerTypingName печатает…'
-                                : 'показать материалы'),
+                        _activeTypers.isNotEmpty
+                            ? _typingDisplayText
+                            : 'показать материалы',
                         style: const TextStyle(fontSize: 11, color: Colors.white70),
                       ),
                     ],
@@ -3281,12 +3618,10 @@ Future<void> _deleteSelectedMessages() async {
                         },
                       ),
                     ),
-                    if (_isBotTyping)
-                      BotTypingIndicator(senderName: _botTypingName)
-                    else if (_peerTypingName != null)
+                    if (_activeTypers.isNotEmpty)
                       BotTypingIndicator(
-                        senderName: _peerTypingName!,
-                        actionVerb: 'печатает…',
+                        senderName: _botTypingName,
+                        textOverride: _typingDisplayText,
                       ),
                      if (_isLoading)
                        const Padding(
@@ -4740,7 +5075,7 @@ const Spacer(),
                                     },
                                     decoration: InputDecoration(
                                       hintText: _isSendingBlockedByBot
-                                          ? '$_botTypingName думает…'
+                                          ? _typingDisplayText
                                           : '',
                                       border: InputBorder.none,
                                       isDense: true,

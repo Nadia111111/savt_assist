@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:control_panel/screens/photo_preview_screen.dart';
+import 'package:control_panel/services/push_service.dart';
 import 'package:control_panel/services/user_events_service.dart';
 import 'package:control_panel/widgets/bot_typing_indicator.dart';
 
@@ -68,10 +69,10 @@ void main() {
       expect(parsed.senderName, equals('Иван Иванов'));
       expect(parsed.senderRole, equals('operator'));
       expect(parsed.isBot, isFalse);
-      expect(parsed.displayText, equals('Иван Иванов печатает…'));
+      expect(parsed.displayText, equals('Иван Иванов печатает...'));
     });
 
-    test('Parses bot chat.typing and legacy bot.typing as Ася думает…', () {
+    test('Parses bot chat.typing and legacy bot.typing cleanly', () {
       final unified = ChatTypingEvent.tryParse({
         'type': 'chat.typing',
         'chat_id': 7,
@@ -85,7 +86,7 @@ void main() {
       expect(unified, isNotNull);
       expect(unified!.userId, isNull);
       expect(unified.isBot, isTrue);
-      expect(unified.displayText, equals('Ася думает…'));
+      expect(unified.displayText, equals('Ася печатает...'));
 
       final legacy = ChatTypingEvent.tryParse({
         'type': 'bot.typing',
@@ -96,6 +97,77 @@ void main() {
       expect(legacy!.active, isFalse);
       expect(legacy.isBot, isTrue);
       expect(legacy.senderName, equals('Ася'));
+    });
+
+    test('Formats single and multi-typer summaries properly', () {
+      final bot = ChatTypingEvent.tryParse({
+        'type': 'chat.typing',
+        'chat_id': 7,
+        'data': {'active': true, 'sender_name': 'Ася', 'sender_role': 'bot'},
+      })!;
+      final op1 = ChatTypingEvent.tryParse({
+        'type': 'chat.typing',
+        'chat_id': 7,
+        'data': {
+          'active': true,
+          'user_id': 42,
+          'sender_name': 'Иван Иванов',
+          'sender_role': 'operator',
+        },
+      })!;
+      final op2 = ChatTypingEvent.tryParse({
+        'type': 'chat.typing',
+        'chat_id': 7,
+        'data': {
+          'active': true,
+          'user_id': 43,
+          'sender_name': 'Ольга Петрова',
+          'sender_role': 'operator',
+        },
+      })!;
+
+      expect(ChatTypingEvent.formatTypingSummary([bot]), equals('Ася печатает...'));
+      expect(
+        ChatTypingEvent.formatTypingSummary([op1]),
+        equals('Иван Иванов печатает...'),
+      );
+      expect(
+        ChatTypingEvent.formatTypingSummary([op1, op2]),
+        equals('Иван Иванов и ещё 1 печатают...'),
+      );
+    });
+  });
+
+  group('PushService foreground chat suppression', () {
+    test('Suppresses chat_message push only when currentOpenChatId matches', () {
+      expect(
+        PushService.shouldSuppressForegroundPush(
+          {'type': 'chat_message', 'chat_id': '11'},
+          openChatId: 11,
+        ),
+        isTrue,
+      );
+      expect(
+        PushService.shouldSuppressForegroundPush(
+          {'type': 'chat_message', 'chat_id': '12'},
+          openChatId: 11,
+        ),
+        isFalse,
+      );
+      expect(
+        PushService.shouldSuppressForegroundPush(
+          {'type': 'chat_message', 'chat_id': '11'},
+          openChatId: null,
+        ),
+        isFalse,
+      );
+      expect(
+        PushService.shouldSuppressForegroundPush(
+          {'type': 'cabinet_request', 'chat_id': '11'},
+          openChatId: 11,
+        ),
+        isFalse,
+      );
     });
   });
 
