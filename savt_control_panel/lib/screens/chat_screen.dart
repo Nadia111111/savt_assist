@@ -2328,9 +2328,17 @@ Future<void> _deleteSelectedMessages() async {
       return;
     }
     try {
-      final dir = await getTemporaryDirectory();
-      final path = '${dir.path}/audio_${DateTime.now().millisecondsSinceEpoch}.m4a';
-      await _audioRecorder.start(const RecordConfig(), path: path);
+      String path = '';
+      if (kIsWeb) {
+        await _audioRecorder.start(
+          const RecordConfig(encoder: AudioEncoder.opus),
+          path: '',
+        );
+      } else {
+        final dir = await getTemporaryDirectory();
+        path = '${dir.path}/audio_${DateTime.now().millisecondsSinceEpoch}.m4a';
+        await _audioRecorder.start(const RecordConfig(), path: path);
+      }
       HapticFeedback.mediumImpact();
       
       _recordTimer?.cancel();
@@ -2359,7 +2367,7 @@ Future<void> _deleteSelectedMessages() async {
     _recordTimer?.cancel();
     try {
       await _audioRecorder.stop();
-      if (_currentRecordingPath != null) {
+      if (!kIsWeb && _currentRecordingPath != null && _currentRecordingPath!.isNotEmpty) {
         final file = File(_currentRecordingPath!);
         if (await file.exists()) {
           await file.delete();
@@ -2432,14 +2440,17 @@ Future<void> _deleteSelectedMessages() async {
           }
         }
         setState(() => _isLoading = true);
-        final url = await uploadService.uploadVoice(path);
-        final fileName = 'voice_${durationSec}s_${DateTime.now().millisecondsSinceEpoch}.m4a';
+        final ext = kIsWeb ? 'webm' : 'm4a';
+        final mimeType = kIsWeb ? 'audio/webm' : 'audio/m4a';
+        final fileName =
+            'voice_${durationSec}s_${DateTime.now().millisecondsSinceEpoch}.$ext';
+        final url = await uploadService.uploadVoice(path, fileName: fileName);
         final size = !kIsWeb && File(path).existsSync() ? File(path).lengthSync() : 0;
         final atts = [{
           'file_url': url,
           'file_name': fileName,
           'file_size_bytes': size,
-          'mime_type': 'audio/m4a'
+          'mime_type': mimeType,
         }];
         final replyId = _replyTo != null ? int.tryParse(_replyTo!.id) : null;
         final token = _nextClientToken();

@@ -1217,6 +1217,16 @@ void main() {
     expect(voiceSendTimeout?.inSeconds, greaterThanOrEqualTo(45));
     expect(voiceReceiveTimeout?.inSeconds, greaterThanOrEqualTo(45));
 
+    voiceSendTimeout = null;
+    voiceReceiveTimeout = null;
+    final urlVoiceWebBytes = await uploadService.uploadVoiceBytes(
+      Uint8List.fromList([1, 2, 3, 4]),
+      fileName: 'voice_3s.webm',
+    );
+    expect(urlVoiceWebBytes, contains('/static/voices/test.m4a'));
+    expect(voiceSendTimeout?.inSeconds, greaterThanOrEqualTo(45));
+    expect(voiceReceiveTimeout?.inSeconds, greaterThanOrEqualTo(45));
+
     final text = await uploadService.transcribeVoice(urlVoice);
     expect(text, 'Расшифрованный текст');
     expect(transcribeSendTimeout?.inSeconds, greaterThanOrEqualTo(60));

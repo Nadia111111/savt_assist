@@ -182,21 +182,38 @@ class UploadService {
   }
 
   /// Загрузить голосовое сообщение.
+  /// На мобильных читает файл с диска; на Web загружает bytes по blob-URL.
   /// Сервер возвращает подписанную ссылку, которую необходимо передавать без изменений.
-  Future<String> uploadVoice(String filePath) async {
+  Future<String> uploadVoice(String filePath, {String? fileName}) async {
     try {
-      if (!kIsWeb) {
-        final f = File(filePath);
-        if (await f.exists()) {
-          final len = await f.length();
-          if (len > maxVoiceSizeBytes) {
-            throw 'Файл слишком большой';
-          }
+      if (kIsWeb) {
+        final blobResp = await Dio(
+          BaseOptions(
+            connectTimeout: const Duration(seconds: 25),
+            receiveTimeout: voiceUploadTimeout,
+            responseType: ResponseType.bytes,
+          ),
+        ).get<List<int>>(filePath);
+        final rawBytes = blobResp.data;
+        if (rawBytes == null || rawBytes.isEmpty) {
+          throw 'Не удалось прочитать записанное голосовое сообщение';
+        }
+        return uploadVoiceBytes(
+          Uint8List.fromList(rawBytes),
+          fileName: fileName ?? 'voice.webm',
+        );
+      }
+
+      final f = File(filePath);
+      if (await f.exists()) {
+        final len = await f.length();
+        if (len > maxVoiceSizeBytes) {
+          throw 'Файл слишком большой';
         }
       }
 
-      final fileName = filePath.split('/').last;
-      final file = await MultipartFile.fromFile(filePath, filename: fileName);
+      final resolvedName = fileName ?? filePath.split(RegExp(r'[/\\]')).last;
+      final file = await MultipartFile.fromFile(filePath, filename: resolvedName);
       final formData = FormData.fromMap({
         'file': file,
       });
@@ -208,16 +225,43 @@ class UploadService {
           receiveTimeout: voiceUploadTimeout,
         ),
       );
-      // Возвращаем ссылку ровно так, как её выдал сервер (с подписью)
-      final raw = response.data;
-      if (raw is Map) {
-        final url = raw['url'] ?? raw['file_url'];
-        if (url != null) return url.toString();
-      }
-      return raw?.toString() ?? '';
+      return _extractUploadUrl(response.data);
     } on DioException catch (e) {
       throw _handleError(e);
     }
+  }
+
+  /// Загрузить голосовое сообщение из байтов (Web и буфер обмена).
+  Future<String> uploadVoiceBytes(
+    Uint8List bytes, {
+    String fileName = 'voice.webm',
+  }) async {
+    try {
+      if (bytes.length > maxVoiceSizeBytes) {
+        throw 'Файл слишком большой';
+      }
+      final file = MultipartFile.fromBytes(bytes, filename: fileName);
+      final formData = FormData.fromMap({'file': file});
+      final response = await _apiClient.dio.post(
+        '/upload/voice',
+        data: formData,
+        options: Options(
+          sendTimeout: voiceUploadTimeout,
+          receiveTimeout: voiceUploadTimeout,
+        ),
+      );
+      return _extractUploadUrl(response.data);
+    } on DioException catch (e) {
+      throw _handleError(e);
+    }
+  }
+
+  String _extractUploadUrl(dynamic raw) {
+    if (raw is Map) {
+      final url = raw['url'] ?? raw['file_url'];
+      if (url != null) return url.toString();
+    }
+    return raw?.toString() ?? '';
   }
 
   /// Распознать голосовое сообщение в текст
