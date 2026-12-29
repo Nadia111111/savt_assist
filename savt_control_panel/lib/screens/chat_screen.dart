@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:convert';
 import 'dart:async';
 import 'dart:ui';
+import 'package:dio/dio.dart';
 import '../services/file_save_helper.dart';
 import '../services/api_client.dart';
 import '../services/chat_service.dart';
@@ -110,13 +111,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _hasMoreMessages = true;
 
   Timer? _pollingTimer;
-  int _pollingCycle = 0;
+  Timer? _readDebounceTimer;
+  Timer? _myTypingIdleTimer;
+  final CancelToken _screenTranscribeCancelToken = CancelToken();
+  final Map<String, Future<String>> _inFlightTranscriptions = {};
   bool _showEmojiPicker = false;
 
   bool _isBotActive = true;
   final Map<String, ChatTypingEvent> _activeTypers = {};
   final Map<String, Timer> _typerTimers = {};
   static const Duration _typingSafetyTimeout = Duration(seconds: 8);
+  bool _isAppInForeground = true;
+  bool _hasPendingIncomingRead = false;
   bool _hasRoomConnectedOnce = false;
   bool _wsDisconnectedWhileBackground = false;
   bool _isSyncingMissed = false;
@@ -124,7 +130,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   int _clientTokenSeq = 0;
   bool _isMeTyping = false;
   DateTime? _lastTypingSentAt;
-  Timer? _myTypingIdleTimer;
   void Function(Map<String, dynamic> data)? _prevOnChatUpdated;
 
   bool get _isBotTyping => _activeTypers.containsKey('bot');
@@ -153,6 +158,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       } catch (_) {}
     }
     _realChatId = int.tryParse(widget.chatId) ?? 0;
+    final lifeState = WidgetsBinding.instance.lifecycleState;
+    _isAppInForeground =
+        lifeState == null || lifeState == AppLifecycleState.resumed;
     if (_realChatId > 0) {
       PushService.currentOpenChatId = _realChatId;
       PreferencesService.saveLastChatId(_realChatId);
@@ -202,6 +210,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden) {
+      _isAppInForeground = false;
+      _readDebounceTimer?.cancel();
+      _stopMessagePolling();
       _notifyTyping(false);
       if (PushService.currentOpenChatId == _realChatId) {
         PushService.currentOpenChatId = null;
@@ -211,11 +222,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         userEventsService.stopChatRoom();
       }
     } else if (state == AppLifecycleState.resumed) {
+      _isAppInForeground = true;
       PushService.currentOpenChatId = _realChatId;
       if (_wsDisconnectedWhileBackground) {
         _wsDisconnectedWhileBackground = false;
         userEventsService.startChatRoom(_realChatId);
-        _syncMissedMessagesAfterId();
+        _syncMissedMessagesAfterId(markReadIfHasUnread: true);
+      } else if (_hasUnreadIncomingMessages()) {
+        _scheduleMarkAsRead(immediate: true);
       }
     }
   }
@@ -223,12 +237,21 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void _initChatRoomEvents() {
     userEventsService.onBotTyping = _handleBotTypingEvent;
     userEventsService.onChatTyping = _handleChatTypingEvent;
+    userEventsService.onChatRoomConnectionChanged = (chatId, isConnected) {
+      if (chatId != _realChatId || !mounted) return;
+      if (isConnected) {
+        _stopMessagePolling();
+      } else if (_isAppInForeground && !_hasClosedForDeletedOrInaccessible) {
+        _startMessagePolling();
+      }
+    };
     userEventsService.onChatRoomEvent = (chatId, event) {
       if (chatId != _realChatId || !mounted) return;
       final type = event['type']?.toString();
       if (type == 'connected') {
+        _stopMessagePolling();
         if (_hasRoomConnectedOnce) {
-          _syncMissedMessagesAfterId();
+          _syncMissedMessagesAfterId(markReadIfHasUnread: _isAppInForeground);
         } else {
           _hasRoomConnectedOnce = true;
         }
@@ -236,6 +259,19 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       }
       if (type == 'message.created') {
         _handleIncomingMessageCreatedEvent(event);
+        return;
+      }
+      if (type == 'message.read') {
+        _handleMessageReadEvent(event);
+        return;
+      }
+      if (type == 'message.pinned' || type == 'message.unpinned') {
+        _refreshPinnedMessages();
+        return;
+      }
+      if (type == 'message.reaction_changed' ||
+          type == 'message.reactions_updated') {
+        _handleMessageReactionChangedEvent(event);
         return;
       }
       if (type == 'chat.deleted') {
@@ -473,9 +509,227 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     DbService.instance.upsertCachedMessage(_realChatId, rawMap);
 
     if (insertedNew && !parsed.isOwn) {
-      HapticFeedback.lightImpact();
-      chatService.markAsRead(_realChatId);
+      if (_isAppInForeground) {
+        HapticFeedback.lightImpact();
+        _scheduleMarkAsRead();
+      } else {
+        _hasPendingIncomingRead = true;
+      }
     }
+  }
+
+  Future<String?> _transcribeVoiceForMessage(
+    ChatMessage msg,
+    String? audioUrl,
+  ) {
+    if (audioUrl == null || audioUrl.isEmpty) {
+      return Future.value('Не удалось получить аудиофайл');
+    }
+    final existingText = msg.transcription;
+    if (existingText != null && existingText.isNotEmpty) {
+      return Future.value(existingText);
+    }
+
+    final key = '${msg.id}|$audioUrl';
+    final inFlight = _inFlightTranscriptions[key];
+    if (inFlight != null) return inFlight;
+
+    final future = () async {
+      try {
+        final text = await uploadService.transcribeVoice(
+          audioUrl,
+          cancelToken: _screenTranscribeCancelToken,
+        );
+        await DbService.instance
+            .updateMessageTranscription(_realChatId, msg.id, text)
+            .catchError((_) {});
+        if (mounted) {
+          setState(() {
+            final idx = _messages.indexWhere((m) => m.id == msg.id);
+            if (idx != -1) {
+              _messages[idx] = _messages[idx].copyWith(transcription: text);
+            }
+          });
+        }
+        return text;
+      } on DioException catch (e) {
+        if (CancelToken.isCancel(e)) return '';
+        return 'Ошибка распознавания: $e';
+      } catch (e) {
+        return 'Ошибка распознавания: $e';
+      }
+    }();
+
+    _inFlightTranscriptions[key] = future;
+    future.whenComplete(() => _inFlightTranscriptions.remove(key));
+    return future;
+  }
+
+  bool _hasUnreadIncomingMessages() {
+    if (_hasPendingIncomingRead) return true;
+    return _messages.any((m) => !m.isOwn && !m.isRead);
+  }
+
+  void _scheduleMarkAsRead({bool immediate = false}) {
+    if (_realChatId <= 0 || !_isAppInForeground) return;
+    _readDebounceTimer?.cancel();
+    if (immediate) {
+      _hasPendingIncomingRead = false;
+      chatService.markAsRead(_realChatId).catchError((_) {});
+      return;
+    }
+    _readDebounceTimer = Timer(const Duration(milliseconds: 400), () {
+      if (!mounted || !_isAppInForeground || _realChatId <= 0) return;
+      _hasPendingIncomingRead = false;
+      chatService.markAsRead(_realChatId).catchError((_) {});
+    });
+  }
+
+  void _handleMessageReadEvent(Map<String, dynamic> event) {
+    if (!mounted) return;
+    final rawData = event['data'];
+    final data = rawData is Map ? Map<String, dynamic>.from(rawData) : event;
+    final rawReaderId = data['reader_id'] ?? event['reader_id'];
+    final readerId = rawReaderId is num
+        ? rawReaderId.toInt()
+        : int.tryParse(rawReaderId?.toString() ?? '');
+    if (readerId != null && _myUserId != null && readerId == _myUserId) {
+      return;
+    }
+
+    final Set<String> readIds = {};
+    int? maxReadId;
+    final rawIds = data['message_ids'] ?? event['message_ids'];
+    if (rawIds is Iterable) {
+      for (final rawId in rawIds) {
+        final idStr = rawId?.toString() ?? '';
+        if (idStr.isEmpty) continue;
+        readIds.add(idStr);
+        final numId = rawId is num ? rawId.toInt() : int.tryParse(idStr);
+        if (numId != null && (maxReadId == null || numId > maxReadId)) {
+          maxReadId = numId;
+        }
+      }
+    }
+    final fallbackSingle = data['last_read_message_id'] ?? data['message_id'];
+    if (readIds.isEmpty && fallbackSingle != null) {
+      final idStr = fallbackSingle.toString();
+      if (idStr.isNotEmpty) {
+        readIds.add(idStr);
+        maxReadId = fallbackSingle is num
+            ? fallbackSingle.toInt()
+            : int.tryParse(idStr);
+      }
+    }
+    if (readIds.isEmpty && maxReadId == null) return;
+
+    final Set<String> markedIds = {};
+    setState(() {
+      for (int i = 0; i < _messages.length; i++) {
+        final m = _messages[i];
+        if (m.isRead) continue;
+        final numId = int.tryParse(m.id);
+        final matchesExplicitId = readIds.contains(m.id);
+        final matchesOwnCursor =
+            m.isOwn && maxReadId != null && numId != null && numId <= maxReadId;
+        if (matchesExplicitId || matchesOwnCursor) {
+          _messages[i] = m.copyWith(isRead: true);
+          markedIds.add(m.id);
+        }
+      }
+    });
+    if (markedIds.isNotEmpty && _realChatId > 0) {
+      DbService.instance.markMessagesAsReadInCache(_realChatId, markedIds);
+    }
+  }
+
+  Future<void> _refreshPinnedMessages() async {
+    if (_realChatId <= 0 || !mounted) return;
+    try {
+      final rawPinned = await chatService.getPinnedMessages(_realChatId);
+      if (!mounted) return;
+      final freshPinned =
+          rawPinned.map((m) => ChatMessage.fromJson(m, _myUserId ?? 0)).toList();
+      setState(() {
+        _pinnedMessages = freshPinned;
+        if (_currentPinnedIndex >= _pinnedMessages.length) {
+          _currentPinnedIndex = 0;
+        }
+      });
+    } catch (e) {
+      debugPrint('Failed to refresh pinned messages on WS event: $e');
+    }
+  }
+
+  Future<void> _handleMessageReactionChangedEvent(
+      Map<String, dynamic> event) async {
+    if (!mounted || _realChatId <= 0) return;
+    final rawData = event['data'];
+    final data = rawData is Map ? Map<String, dynamic>.from(rawData) : event;
+    final rawMsgId = data['message_id'] ?? data['id'] ?? event['message_id'];
+    final msgIdStr = rawMsgId?.toString() ?? '';
+    if (msgIdStr.isEmpty) return;
+
+    if (data.containsKey('reactions')) {
+      final parsedReactions = ChatMessage.parseReactionsMap(data['reactions']);
+      final rawActorId = data['user_id'] ?? data['sender_id'];
+      final actorId = rawActorId is num
+          ? rawActorId.toInt()
+          : int.tryParse(rawActorId?.toString() ?? '');
+      if (actorId != null && _myUserId != null && actorId == _myUserId) {
+        final emoji = data['emoji']?.toString();
+        final action = data['action']?.toString().toLowerCase();
+        final isRemoved = data['removed'] == true ||
+            data['active'] == false ||
+            action == 'remove' ||
+            action == 'removed';
+        if (emoji != null && emoji.isNotEmpty) {
+          if (isRemoved) {
+            _myReactions[msgIdStr]?.remove(emoji);
+          } else {
+            _myReactions.putIfAbsent(msgIdStr, () => {}).add(emoji);
+          }
+          _saveMyReactions();
+        }
+      }
+
+      setState(() {
+        final idx = _messages.indexWhere((m) => m.id == msgIdStr);
+        if (idx != -1) {
+          _messages[idx] = _messages[idx].copyWith(reactions: parsedReactions);
+        }
+      });
+      await DbService.instance
+          .updateMessageReactions(_realChatId, msgIdStr, parsedReactions)
+          .catchError((_) {});
+      return;
+    }
+
+    final msgIdInt = int.tryParse(msgIdStr);
+    if (msgIdInt == null) return;
+    try {
+      final fetched = await chatService.getMessages(
+        _realChatId,
+        aroundId: msgIdInt,
+        limit: 5,
+      );
+      if (!mounted || fetched == null) return;
+      for (final raw in fetched) {
+        if (raw['id']?.toString() == msgIdStr) {
+          final parsed = ChatMessage.fromJson(raw, _myUserId ?? 0);
+          setState(() {
+            final idx = _messages.indexWhere((m) => m.id == msgIdStr);
+            if (idx != -1) {
+              _messages[idx] = _messages[idx].copyWith(reactions: parsed.reactions);
+            }
+          });
+          await DbService.instance
+              .updateMessageReactions(_realChatId, msgIdStr, parsed.reactions)
+              .catchError((_) {});
+          break;
+        }
+      }
+    } catch (_) {}
   }
 
   void _handleIncomingMessageUpdatedEvent(Map<String, dynamic> event) {
@@ -568,7 +822,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     return maxId;
   }
 
-  Future<void> _syncMissedMessagesAfterId() async {
+  Future<void> _syncMissedMessagesAfterId({bool markReadIfHasUnread = false}) async {
     if (_realChatId <= 0 || !mounted || _isSyncingMissed) return;
     _isSyncingMissed = true;
     try {
@@ -578,7 +832,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         afterId: lastId,
         limit: 100,
       );
-      if (rawMessages == null || rawMessages.isEmpty || !mounted) return;
+      if (!mounted) return;
+      if (rawMessages == null || rawMessages.isEmpty) {
+        if (markReadIfHasUnread &&
+            _isAppInForeground &&
+            _hasUnreadIncomingMessages()) {
+          _hasPendingIncomingRead = false;
+          await chatService.markAsRead(_realChatId);
+        }
+        return;
+      }
 
       final activeRaw = rawMessages
           .where((m) {
@@ -643,9 +906,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         }
       });
 
-      if (hasNewIncomingFromOther) {
-        HapticFeedback.lightImpact();
-        await chatService.markAsRead(_realChatId);
+      if (hasNewIncomingFromOther ||
+          (markReadIfHasUnread && _hasUnreadIncomingMessages())) {
+        if (_isAppInForeground) {
+          _hasPendingIncomingRead = false;
+          if (hasNewIncomingFromOther) {
+            HapticFeedback.lightImpact();
+          }
+          await chatService.markAsRead(_realChatId);
+        } else {
+          _hasPendingIncomingRead = true;
+        }
       }
     } catch (_) {
     } finally {
@@ -878,48 +1149,53 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
-  void _startMessagePolling() {
+  void _stopMessagePolling() {
     _pollingTimer?.cancel();
-    _pollingTimer = Timer.periodic(const Duration(seconds: 4), (timer) async {
-      if (!mounted) {
-        timer.cancel();
+    _pollingTimer = null;
+  }
+
+  void _startMessagePolling() {
+    if (userEventsService.isChatRoomConnected) {
+      _stopMessagePolling();
+      return;
+    }
+    _pollingTimer?.cancel();
+    _pollingTimer = Timer.periodic(const Duration(seconds: 8), (timer) async {
+      if (!mounted || userEventsService.isChatRoomConnected) {
+        _stopMessagePolling();
         return;
       }
       if (_realChatId == 0) return;
 
-      _pollingCycle++;
       try {
         final rawMessages = await chatService.getMessages(_realChatId, limit: 40);
-        List<Map<String, dynamic>>? rawPinned;
-        if (_pollingCycle % 8 == 1 || _pinnedMessages.isEmpty) {
-          try {
-            rawPinned = await chatService.getPinnedMessages(_realChatId);
-          } catch (_) {}
+        if (!mounted || userEventsService.isChatRoomConnected) {
+          _stopMessagePolling();
+          return;
         }
+        final rawPinned = await chatService.getPinnedMessages(_realChatId).catchError((_) => <Map<String, dynamic>>[]);
 
         bool shouldSetState = false;
 
-        // 1. Live Sync Pinned Messages
-        if (rawPinned != null) {
-          final freshPinned = rawPinned.map((m) => ChatMessage.fromJson(m, _myUserId ?? 0)).toList();
-          bool pinnedChanged = freshPinned.length != _pinnedMessages.length;
-          if (!pinnedChanged) {
-            for (int i = 0; i < freshPinned.length; i++) {
-              if (freshPinned[i].id != _pinnedMessages[i].id ||
-                  freshPinned[i].text != _pinnedMessages[i].text ||
-                  !mapEquals(freshPinned[i].reactions, _pinnedMessages[i].reactions)) {
-                pinnedChanged = true;
-                break;
-              }
+        // 1. Fallback Sync Pinned Messages
+        final freshPinned = rawPinned.map((m) => ChatMessage.fromJson(m, _myUserId ?? 0)).toList();
+        bool pinnedChanged = freshPinned.length != _pinnedMessages.length;
+        if (!pinnedChanged) {
+          for (int i = 0; i < freshPinned.length; i++) {
+            if (freshPinned[i].id != _pinnedMessages[i].id ||
+                freshPinned[i].text != _pinnedMessages[i].text ||
+                !mapEquals(freshPinned[i].reactions, _pinnedMessages[i].reactions)) {
+              pinnedChanged = true;
+              break;
             }
           }
-          if (pinnedChanged) {
-            _pinnedMessages = freshPinned;
-            if (_currentPinnedIndex >= _pinnedMessages.length) {
-              _currentPinnedIndex = 0;
-            }
-            shouldSetState = true;
+        }
+        if (pinnedChanged) {
+          _pinnedMessages = freshPinned;
+          if (_currentPinnedIndex >= _pinnedMessages.length) {
+            _currentPinnedIndex = 0;
           }
+          shouldSetState = true;
         }
 
         // 2. Live Sync Messages and Reactions
@@ -1213,7 +1489,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
 
       if (_realChatId > 0 && !_hasClosedForDeletedOrInaccessible) {
-        _startMessagePolling();
         userEventsService.startChatRoom(_realChatId);
       }
 
@@ -1250,6 +1525,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     WebPasteListener.dispose();
     _messageKeys.clear();
     _pollingTimer?.cancel();
+    _readDebounceTimer?.cancel();
+    if (!_screenTranscribeCancelToken.isCancelled) {
+      _screenTranscribeCancelToken.cancel('ChatScreen disposed');
+    }
+    _inFlightTranscriptions.clear();
     _clearAllTypers();
     _myTypingIdleTimer?.cancel();
     _notifyTyping(false);
@@ -1259,6 +1539,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     userEventsService.onBotTyping = null;
     userEventsService.onChatTyping = null;
     userEventsService.onChatRoomEvent = null;
+    userEventsService.onChatRoomConnectionChanged = null;
     userEventsService.onChatUpdated = _prevOnChatUpdated;
     userEventsService.stopChatRoom();
     PreferencesService.saveLastChatId(null);
@@ -4428,24 +4709,7 @@ _buildSelectionActionBar(theme),
                                 return null;
                               }
                             },
-                            onTranscribe: () async {
-                              if (att.fileUrl == null) return 'Не удалось получить аудиофайл';
-                              try {
-                                final text = await uploadService.transcribeVoice(att.fileUrl!);
-                                await DbService.instance.updateMessageTranscription(_realChatId, msg.id, text);
-                                if (mounted) {
-                                  setState(() {
-                                    final idx = _messages.indexWhere((m) => m.id == msg.id);
-                                    if (idx != -1) {
-                                      _messages[idx] = _messages[idx].copyWith(transcription: text);
-                                    }
-                                  });
-                                }
-                                return text;
-                              } catch (e) {
-                                return 'Ошибка распознавания: $e';
-                              }
-                            },
+                            onTranscribe: () => _transcribeVoiceForMessage(msg, att.fileUrl),
                           ),
                         );
                       } else if (isVideo) {
@@ -4593,24 +4857,7 @@ _buildSelectionActionBar(theme),
                           return null;
                         }
                       },
-                      onTranscribe: () async {
-                        if (msg.voiceUrl == null) return 'Не удалось получить аудиофайл';
-                        try {
-                          final text = await uploadService.transcribeVoice(msg.voiceUrl!);
-                          await DbService.instance.updateMessageTranscription(_realChatId, msg.id, text);
-                          if (mounted) {
-                            setState(() {
-                              final idx = _messages.indexWhere((m) => m.id == msg.id);
-                              if (idx != -1) {
-                                _messages[idx] = _messages[idx].copyWith(transcription: text);
-                              }
-                            });
-                          }
-                          return text;
-                        } catch (e) {
-                          return 'Ошибка распознавания: $e';
-                        }
-                      },
+                      onTranscribe: () => _transcribeVoiceForMessage(msg, msg.voiceUrl),
                     ),
 
                   if (msg.text.isNotEmpty)

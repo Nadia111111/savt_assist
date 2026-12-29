@@ -203,6 +203,43 @@ class DbService {
     } catch (_) {}
   }
 
+  Future<void> markMessagesAsReadInCache(
+    int chatId,
+    Set<String> messageIds,
+  ) async {
+    if (kIsWeb || messageIds.isEmpty) return;
+    try {
+      final db = await instance.database;
+      final rows = await db.query(
+        'messages',
+        where: "chat_id = ? AND message_id NOT LIKE 'chat_meta_%'",
+        whereArgs: [chatId],
+      );
+      if (rows.isEmpty) return;
+      final batch = db.batch();
+      bool hasUpdates = false;
+      for (final row in rows) {
+        final msgId = row['message_id']?.toString() ?? '';
+        if (!messageIds.contains(msgId)) continue;
+        final dataStr = row['data'] as String?;
+        if (dataStr == null) continue;
+        final dataMap = Map<String, dynamic>.from(jsonDecode(dataStr));
+        if (dataMap['is_read'] == true) continue;
+        dataMap['is_read'] = true;
+        batch.update(
+          'messages',
+          {'data': jsonEncode(dataMap)},
+          where: 'chat_id = ? AND message_id = ?',
+          whereArgs: [chatId, msgId],
+        );
+        hasUpdates = true;
+      }
+      if (hasUpdates) {
+        await batch.commit(noResult: true);
+      }
+    } catch (_) {}
+  }
+
   Future<void> deleteChatCache(int chatId) async {
     if (kIsWeb) return;
     try {

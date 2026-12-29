@@ -161,6 +161,48 @@ class ChatMessage {
     return transcription.toString();
   }
 
+  /// Безопасно парсит реакции из Map или List в Map<emoji, count>.
+  static Map<String, int> parseReactionsMap(dynamic rawReactions) {
+    final Map<String, int> parsedReactions = {};
+    if (rawReactions is Map) {
+      rawReactions.forEach((k, v) {
+        final keyStr = k?.toString() ?? '';
+        if (keyStr.isNotEmpty) {
+          int count = 0;
+          if (v is num) {
+            count = v.toInt();
+          } else if (v is String) {
+            count = int.tryParse(v) ?? 0;
+          }
+          parsedReactions[keyStr] = count;
+        }
+      });
+    } else if (rawReactions is List) {
+      for (final item in rawReactions) {
+        if (item is Map) {
+          if (item.containsKey('emoji') && item.containsKey('count')) {
+            final emoji = item['emoji']?.toString() ?? '';
+            final countRaw = item['count'];
+            final count = countRaw is num
+                ? countRaw.toInt()
+                : (int.tryParse(countRaw?.toString() ?? '') ?? 0);
+            if (emoji.isNotEmpty) {
+              parsedReactions[emoji] = count;
+            }
+          } else if (item.containsKey('emoji')) {
+            final emoji = item['emoji']?.toString() ?? '';
+            if (emoji.isNotEmpty) {
+              parsedReactions[emoji] = (parsedReactions[emoji] ?? 0) + 1;
+            }
+          }
+        } else if (item is String && item.isNotEmpty) {
+          parsedReactions[item] = (parsedReactions[item] ?? 0) + 1;
+        }
+      }
+    }
+    return parsedReactions;
+  }
+
   factory ChatMessage.fromJson(Map<String, dynamic> json, int myUserId) {
     String formattedTime = '';
     if (json['created_at'] != null) {
@@ -184,41 +226,7 @@ class ChatMessage {
     }
 
     // Safely parse reactions supporting multiple JSON formats (Map, list of summaries, list of user reactions)
-    final Map<String, int> parsedReactions = {};
-    if (json['reactions'] is Map) {
-      (json['reactions'] as Map).forEach((k, v) {
-        final keyStr = k?.toString() ?? '';
-        if (keyStr.isNotEmpty) {
-          int count = 0;
-          if (v is num) {
-            count = v.toInt();
-          } else if (v is String) {
-            count = int.tryParse(v) ?? 0;
-          }
-          parsedReactions[keyStr] = count;
-        }
-      });
-    } else if (json['reactions'] is List) {
-      for (var item in (json['reactions'] as List)) {
-        if (item is Map) {
-          if (item.containsKey('emoji') && item.containsKey('count')) {
-            final emoji = item['emoji']?.toString() ?? '';
-            final countRaw = item['count'];
-            final count = countRaw is num ? countRaw.toInt() : (int.tryParse(countRaw?.toString() ?? '') ?? 0);
-            if (emoji.isNotEmpty) {
-              parsedReactions[emoji] = count;
-            }
-          } else if (item.containsKey('emoji')) {
-            final emoji = item['emoji']?.toString() ?? '';
-            if (emoji.isNotEmpty) {
-              parsedReactions[emoji] = (parsedReactions[emoji] ?? 0) + 1;
-            }
-          }
-        } else if (item is String && item.isNotEmpty) {
-          parsedReactions[item] = (parsedReactions[item] ?? 0) + 1;
-        }
-      }
-    }
+    final Map<String, int> parsedReactions = parseReactionsMap(json['reactions']);
 
     // Safely parse attachments
     final List<ChatAttachment> parsedAttachments = [];

@@ -988,4 +988,238 @@ void main() {
     await tester.pump();
     expect(find.text('Мгновенное WS-сообщение'), findsNothing);
   });
+
+  testWidgets('ChatScreen handles message.read, debounced read for incoming message, and pinned WS refresh',
+      (WidgetTester tester) async {
+    int readCalls105 = 0;
+    int pinnedCalls105 = 0;
+    int messagesCalls105 = 0;
+
+    apiClient.dio.interceptors.insert(
+      0,
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.path == '/chats/105/read' &&
+              options.method.toUpperCase() == 'POST') {
+            readCalls105++;
+            return handler.resolve(
+              Response(requestOptions: options, statusCode: 204),
+            );
+          }
+          if (options.path == '/chats/105/pinned') {
+            pinnedCalls105++;
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: pinnedCalls105 <= 1
+                    ? []
+                    : [
+                        {
+                          'id': 4001,
+                          'chat_id': 105,
+                          'sender_id': 77,
+                          'sender_name': 'Я',
+                          'text': 'Закреплено через WS',
+                          'created_at': '2026-12-29T10:00:00Z',
+                        }
+                      ],
+              ),
+            );
+          }
+          if (options.path == '/chats/105/messages') {
+            messagesCalls105++;
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: [
+                  {
+                    'id': 4002,
+                    'chat_id': 105,
+                    'sender_id': 77,
+                    'sender_name': 'Я',
+                    'text': 'Моё сообщение 2',
+                    'is_read': false,
+                    'created_at': '2026-12-29T10:02:00Z',
+                  },
+                  {
+                    'id': 4001,
+                    'chat_id': 105,
+                    'sender_id': 77,
+                    'sender_name': 'Я',
+                    'text': 'Моё сообщение 1',
+                    'is_read': false,
+                    'created_at': '2026-12-29T10:01:00Z',
+                  },
+                ],
+              ),
+            );
+          }
+          handler.next(options);
+        },
+      ),
+    );
+
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: ChatScreen(chatId: '105')));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // Начальные 2 собственных сообщения отображаются с одинарной галочкой (Icons.done)
+    expect(find.byIcon(Icons.done), findsNWidgets(2));
+    expect(find.byIcon(Icons.done_all), findsNothing);
+    final initialReadCalls = readCalls105;
+    final initialPinnedCalls = pinnedCalls105;
+    final initialMessagesCalls = messagesCalls105;
+
+    // 1. WS message.read от reader_id == currentUser.id (77) игнорируется
+    userEventsService.onChatRoomEvent?.call(105, {
+      'type': 'message.read',
+      'chat_id': 105,
+      'data': {
+        'message_ids': [4001],
+        'reader_id': 77,
+      },
+    });
+    await tester.pump();
+    expect(find.byIcon(Icons.done_all), findsNothing);
+
+    // 2. WS message.read от оператора (reader_id == 1) мгновенно обновляет галочки без GET /messages
+    userEventsService.onChatRoomEvent?.call(105, {
+      'type': 'message.read',
+      'chat_id': 105,
+      'data': {
+        'message_ids': [4002],
+        'reader_id': 1,
+      },
+    });
+    await tester.pump();
+    expect(find.byIcon(Icons.done_all), findsNWidgets(2));
+    expect(messagesCalls105, initialMessagesCalls);
+
+    // 3. Входящие message.created на активном экране отмечают прочитанным с debounce (один POST /read)
+    userEventsService.onChatRoomEvent?.call(105, {
+      'type': 'message.created',
+      'chat_id': 105,
+      'data': {
+        'id': 4003,
+        'chat_id': 105,
+        'sender_id': 1,
+        'sender_name': 'Оператор',
+        'sender_role': 'operator',
+        'text': 'Первое входящее',
+        'created_at': '2026-12-29T10:03:00Z',
+        'attachments': [],
+      },
+    });
+    userEventsService.onChatRoomEvent?.call(105, {
+      'type': 'message.created',
+      'chat_id': 105,
+      'data': {
+        'id': 4004,
+        'chat_id': 105,
+        'sender_id': 1,
+        'sender_name': 'Оператор',
+        'sender_role': 'operator',
+        'text': 'Второе входящее',
+        'created_at': '2026-12-29T10:03:05Z',
+        'attachments': [],
+      },
+    });
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    expect(readCalls105, initialReadCalls + 1);
+
+    // 4. message.pinned вызывает одиночный GET /pinned
+    userEventsService.onChatRoomEvent?.call(105, {
+      'type': 'message.pinned',
+      'chat_id': 105,
+      'data': {'message_id': 4001},
+    });
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(pinnedCalls105, initialPinnedCalls + 1);
+    expect(find.textContaining('Закреплено через WS'), findsOneWidget);
+  });
+
+  test('UploadService sets extended send/receive timeouts for attachment, voice, and transcribe', () async {
+    Duration? attachmentSendTimeout;
+    Duration? attachmentReceiveTimeout;
+    Duration? voiceSendTimeout;
+    Duration? voiceReceiveTimeout;
+    Duration? transcribeSendTimeout;
+    Duration? transcribeReceiveTimeout;
+
+    apiClient.dio.interceptors.insert(
+      0,
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.path == '/upload/attachment') {
+            attachmentSendTimeout = options.sendTimeout;
+            attachmentReceiveTimeout = options.receiveTimeout;
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {'url': '/static/files/test.bin?md5=1&expires=999'},
+              ),
+            );
+          }
+          if (options.path == '/upload/voice') {
+            voiceSendTimeout = options.sendTimeout;
+            voiceReceiveTimeout = options.receiveTimeout;
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {'url': '/static/voices/test.m4a?md5=1&expires=999'},
+              ),
+            );
+          }
+          if (options.path == '/upload/transcribe') {
+            transcribeSendTimeout = options.sendTimeout;
+            transcribeReceiveTimeout = options.receiveTimeout;
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {'text': 'Расшифрованный текст'},
+              ),
+            );
+          }
+          handler.next(options);
+        },
+      ),
+    );
+
+    final urlAtt = await uploadService.uploadAttachmentBytes(
+      Uint8List.fromList([1, 2, 3, 4]),
+      'doc.pdf',
+    );
+    expect(urlAtt, contains('/static/files/test.bin'));
+    expect(attachmentSendTimeout?.inSeconds, greaterThanOrEqualTo(90));
+    expect(attachmentReceiveTimeout?.inSeconds, greaterThanOrEqualTo(90));
+
+    final urlVoice = await uploadService.uploadVoice(tempSampleVoiceFile.path);
+    expect(urlVoice, contains('/static/voices/test.m4a'));
+    expect(voiceSendTimeout?.inSeconds, greaterThanOrEqualTo(45));
+    expect(voiceReceiveTimeout?.inSeconds, greaterThanOrEqualTo(45));
+
+    final text = await uploadService.transcribeVoice(urlVoice);
+    expect(text, 'Расшифрованный текст');
+    expect(transcribeSendTimeout?.inSeconds, greaterThanOrEqualTo(60));
+    expect(transcribeReceiveTimeout?.inSeconds, greaterThanOrEqualTo(60));
+  });
 }

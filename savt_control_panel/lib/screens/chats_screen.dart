@@ -66,11 +66,13 @@ class ChatsScreenState extends State<ChatsScreen>
   final Map<int, Map<String, ChatTypingEvent>> _typingByChatId = {};
   final Map<String, Timer> _typingTimers = {};
   void Function(Map<String, dynamic> data)? _prevOnChatUpdated;
+  StreamSubscription<int>? _chatReadSubscription;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _chatReadSubscription = ChatService.onChatReadStream.listen(_handleChatMarkedRead);
     PreferencesService.chatListModeNotifier.addListener(_onListModeChanged);
     _tabController = TabController(length: 6, vsync: this);
     _tabController.addListener(() {
@@ -202,9 +204,34 @@ class ChatsScreenState extends State<ChatsScreen>
     });
   }
 
+  void _handleChatMarkedRead(int readChatId) {
+    if (!mounted) return;
+    final idx = _chats.indexWhere((c) {
+      final cId = c['id'] is num
+          ? (c['id'] as num).toInt()
+          : int.tryParse(c['id']?.toString() ?? '');
+      return cId == readChatId;
+    });
+    if (idx == -1) return;
+    final prevUnread = (_chats[idx]['unread_count'] as num?)?.toInt() ?? 0;
+    if (prevUnread == 0) return;
+
+    setState(() {
+      final updated = Map<String, dynamic>.from(_chats[idx]);
+      updated['unread_count'] = 0;
+      _chats[idx] = updated;
+    });
+    final totalUnread = _chats.fold<int>(
+      0,
+      (sum, c) => sum + ((c['unread_count'] as num?)?.toInt() ?? 0),
+    );
+    OfflineService().updateUnreadChatCount(totalUnread);
+  }
+
   Future<void> _initChatsEvents() async {
     userEventsService.onChatListTyping = _handleChatListTyping;
     userEventsService.onChatListDeleted = _handleChatListDeleted;
+    userEventsService.onChatsConnected = _syncChatsSilently;
     userEventsService.onChatsDisconnected = _clearAllTyping;
     _prevOnChatUpdated = userEventsService.onChatUpdated;
     userEventsService.onChatUpdated = (data) {
@@ -554,12 +581,14 @@ class ChatsScreenState extends State<ChatsScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _chatReadSubscription?.cancel();
     for (final timer in _typingTimers.values) {
       timer.cancel();
     }
     _typingTimers.clear();
     userEventsService.onChatListTyping = null;
     userEventsService.onChatListDeleted = null;
+    userEventsService.onChatsConnected = null;
     userEventsService.onChatsDisconnected = null;
     userEventsService.onChatUpdated = _prevOnChatUpdated;
     userEventsService.stopChats();
@@ -859,7 +888,7 @@ class ChatsScreenState extends State<ChatsScreen>
           chat['unread_count'] = 0;
         });
         await Navigator.pushNamed(context, '/chat/${chat['id']}');
-        await loadChats(); // Обновляем список чатов после возврата
+        await _syncChatsSilently(); // Синхронизируем список чатов без мигания скелетона
       },
       child: Row(
         children: [

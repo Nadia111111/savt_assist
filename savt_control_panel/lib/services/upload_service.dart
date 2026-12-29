@@ -13,6 +13,10 @@ class UploadService {
   static const int maxVideoSizeBytes = 100 * 1024 * 1024; // 100 MB
   static const int maxVoiceSizeBytes = 25 * 1024 * 1024; // 25 MB
 
+  static const Duration attachmentTimeout = Duration(seconds: 120);
+  static const Duration voiceUploadTimeout = Duration(seconds: 60);
+  static const Duration transcribeTimeout = Duration(seconds: 90);
+
   static const Set<String> supportedPhotoExtensions = {
     'jpg',
     'jpeg',
@@ -110,6 +114,10 @@ class UploadService {
       final response = await _apiClient.dio.post(
         '/upload/attachment',
         data: formData,
+        options: Options(
+          sendTimeout: attachmentTimeout,
+          receiveTimeout: attachmentTimeout,
+        ),
       );
       // Возвращаем ссылку ровно так, как её выдал сервер (с подписью)
       final raw = response.data;
@@ -157,6 +165,10 @@ class UploadService {
       final response = await _apiClient.dio.post(
         '/upload/attachment',
         data: formData,
+        options: Options(
+          sendTimeout: attachmentTimeout,
+          receiveTimeout: attachmentTimeout,
+        ),
       );
       final raw = response.data;
       if (raw is Map) {
@@ -191,6 +203,10 @@ class UploadService {
       final response = await _apiClient.dio.post(
         '/upload/voice',
         data: formData,
+        options: Options(
+          sendTimeout: voiceUploadTimeout,
+          receiveTimeout: voiceUploadTimeout,
+        ),
       );
       // Возвращаем ссылку ровно так, как её выдал сервер (с подписью)
       final raw = response.data;
@@ -205,7 +221,10 @@ class UploadService {
   }
 
   /// Распознать голосовое сообщение в текст
-  Future<String> transcribeVoice(String fileUrl) async {
+  Future<String> transcribeVoice(
+    String fileUrl, {
+    CancelToken? cancelToken,
+  }) async {
     try {
       final response = await _apiClient.dio.post(
         '/upload/transcribe',
@@ -214,6 +233,11 @@ class UploadService {
           'voice_url': fileUrl,
           'url': fileUrl,
         },
+        cancelToken: cancelToken,
+        options: Options(
+          sendTimeout: transcribeTimeout,
+          receiveTimeout: transcribeTimeout,
+        ),
       );
       
       final rawData = response.data;
@@ -229,6 +253,7 @@ class UploadService {
       }
       return rawData?.toString() ?? '';
     } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) rethrow;
       throw _handleError(e);
     }
   }

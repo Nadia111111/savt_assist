@@ -1,4 +1,5 @@
 // lib/services/chat_service.dart - ПОЛНЫЙ КОД
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:dio/dio.dart';
@@ -22,6 +23,9 @@ class ChatService {
   final ApiClient _apiClient;
   final OfflineService _offlineService = OfflineService();
   static final Map<int, DateTime> _recentlyMarkedReadChatIds = {};
+  static final StreamController<int> _chatReadController =
+      StreamController<int>.broadcast();
+  static Stream<int> get onChatReadStream => _chatReadController.stream;
   static final Map<int, Map<String, String>> _lastMessageMetaMemory = {};
   static const String _lastMessageMetaCacheKey = 'chat_last_message_meta_v1';
 
@@ -891,6 +895,7 @@ class ChatService {
     try {
       print('🔵 [ChatService] markAsRead chatId=$chatId');
       await _apiClient.dio.post('/chats/$chatId/read');
+      _chatReadController.add(chatId);
       print('🟢 [ChatService] markAsRead success chatId=$chatId');
     } on DioException catch (e) {
       print('🔴 [ChatService] markAsRead error chatId=$chatId: $e');

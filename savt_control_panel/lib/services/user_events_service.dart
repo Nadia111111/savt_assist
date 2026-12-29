@@ -354,6 +354,7 @@ class UserEventsService {
   void Function(Map<String, dynamic> data)? onChatUpdated;
   void Function(int chatId)? onChatListDeleted;
   void Function(ChatTypingEvent event)? onChatListTyping;
+  void Function()? onChatsConnected;
   void Function()? onChatsDisconnected;
 
   // === КОНКРЕТНЫЙ ЧАТ WS (/user-events/chats/{chat_id}) ===
@@ -363,11 +364,15 @@ class UserEventsService {
   Timer? _chatRoomPingTimer;
   bool _isChatRoomIntentionallyClosed = false;
   bool _isChatRoomAccessRevoked = false;
+  bool _isChatRoomConnected = false;
   int? _activeChatRoomId;
+
+  bool get isChatRoomConnected => _isChatRoomConnected;
 
   void Function(BotTypingEvent event)? onBotTyping;
   void Function(ChatTypingEvent event)? onChatTyping;
   void Function(int chatId, Map<String, dynamic> event)? onChatRoomEvent;
+  void Function(int chatId, bool isConnected)? onChatRoomConnectionChanged;
 
   Future<void> startChats() async {
     await stopChats();
@@ -448,6 +453,7 @@ class UserEventsService {
             }
             if (type == 'connected') {
               debugPrint('✅ [UserEvents:chats] connected');
+              onChatsConnected?.call();
               return;
             }
             if (type == 'chat.typing') {
@@ -606,7 +612,9 @@ class UserEventsService {
 
   Future<void> stopChatRoom() async {
     final prevChatId = _activeChatRoomId;
+    final wasConnected = _isChatRoomConnected;
     _isChatRoomIntentionallyClosed = true;
+    _isChatRoomConnected = false;
     _activeChatRoomId = null;
     _chatRoomPingTimer?.cancel();
     _chatRoomPingTimer = null;
@@ -616,6 +624,9 @@ class UserEventsService {
     _chatRoomChannel = null;
     if (prevChatId != null && prevChatId > 0) {
       _emitRoomTypingReset(prevChatId);
+      if (wasConnected) {
+        onChatRoomConnectionChanged?.call(prevChatId, false);
+      }
     }
   }
 
@@ -626,8 +637,10 @@ class UserEventsService {
         debugPrint('⏱️ [UserEvents:chatRoom] Нет ping 25с, переподключение');
         final ch = _chatRoomChannel;
         _chatRoomChannel = null;
+        _isChatRoomConnected = false;
         ch?.sink.close();
         _emitRoomTypingReset(chatId);
+        onChatRoomConnectionChanged?.call(chatId, false);
         _scheduleChatRoomReconnect();
       }
     });
@@ -650,12 +663,16 @@ class UserEventsService {
       final ticketRes = await fetchTicket();
       if (ticketRes.isForbidden) {
         _isChatRoomAccessRevoked = true;
+        _isChatRoomConnected = false;
         _chatRoomReconnectTimer?.cancel();
         _chatRoomReconnectTimer = null;
         _emitRoomTypingReset(chatId);
+        onChatRoomConnectionChanged?.call(chatId, false);
         return;
       }
       if (!ticketRes.isSuccess) {
+        _isChatRoomConnected = false;
+        onChatRoomConnectionChanged?.call(chatId, false);
         _scheduleChatRoomReconnect();
         return;
       }
@@ -682,6 +699,8 @@ class UserEventsService {
             if (type == 'ping') return;
             if (type == 'connected') {
               debugPrint('✅ [UserEvents:chatRoom] connected chat=$chatId');
+              _isChatRoomConnected = true;
+              onChatRoomConnectionChanged?.call(chatId, true);
               onChatRoomEvent?.call(chatId, event);
               return;
             }
@@ -718,6 +737,8 @@ class UserEventsService {
       );
     } on Exception catch (e) {
       debugPrint('❌ [UserEvents:chatRoom] connect error: $e');
+      _isChatRoomConnected = false;
+      onChatRoomConnectionChanged?.call(chatId, false);
       _emitRoomTypingReset(chatId);
       if (!_isChatRoomIntentionallyClosed && !_isChatRoomAccessRevoked) {
         _scheduleChatRoomReconnect();
@@ -728,6 +749,8 @@ class UserEventsService {
   void _handleChatRoomDisconnection(WebSocketChannel channel, int chatId) async {
     if (_chatRoomChannel != null && _chatRoomChannel != channel) return;
     _chatRoomChannel = null;
+    _isChatRoomConnected = false;
+    onChatRoomConnectionChanged?.call(chatId, false);
     _chatRoomPingTimer?.cancel();
     _chatRoomPingTimer = null;
     // При разрыве WebSocket сбрасываем локальные индикаторы typing

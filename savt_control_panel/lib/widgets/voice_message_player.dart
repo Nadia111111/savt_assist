@@ -78,6 +78,20 @@ class _VoiceMessagePlayerState extends State<VoiceMessagePlayer> {
     _initPlayer();
   }
 
+  @override
+  void didUpdateWidget(covariant VoiceMessagePlayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final updated = widget.initialTranscription;
+    if (updated != null &&
+        updated.isNotEmpty &&
+        updated != oldWidget.initialTranscription &&
+        updated != _transcriptionText) {
+      _transcriptionText = updated;
+      _isTranscribing = false;
+      _showTranscription = true;
+    }
+  }
+
   String _resolveUrl(String url) {
     if (url.startsWith('http://') || url.startsWith('https://')) return url;
     const base = 'https://helper.savt.by';
