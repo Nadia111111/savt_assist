@@ -1,11 +1,11 @@
 {
-    "name": "SAVT Assist",
-    "short_name": "SAVT Assist",
+    "name": "SAVT",
+    "short_name": "SAVT",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#054582",
     "theme_color": "#054582",
-    "description": "Мобильное приложение SAVT Assist для мониторинга и обслуживания шкафов управления (ШУ), работы с документацией и сервисной поддержки.",
+    "description": "Мобильное приложение SAVT для мониторинга и обслуживания шкафов управления (ШУ), работы с документацией и сервисной поддержки.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

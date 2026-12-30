@@ -673,7 +673,7 @@ content: const Text(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('SAVT Assist v1.0.0'),
+            Text('SAVT'),
             SizedBox(height: 12),
             Text('Приложение для управления ШУ и технической поддержки.',
                 textAlign: TextAlign.start),

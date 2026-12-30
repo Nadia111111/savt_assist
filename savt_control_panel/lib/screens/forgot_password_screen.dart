@@ -508,7 +508,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                 duration: const Duration(milliseconds: 800),
                 curve: Curves.easeOutBack),
         const SizedBox(height: 16),
-        Text('Добро пожаловать в SAVT Assist',
+        Text('Добро пожаловать в SAVT',
                 style: TextStyle(
                     fontSize: 16,
                     color: Colors.white.withValues(alpha: 0.8),

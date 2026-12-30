@@ -75,7 +75,7 @@ class AboutUsScreenState extends State<AboutUsScreen> {
                       ),
                       const SizedBox(height: 16),
                       Text(
-                        'SAVT Assist',
+                        'SAVT',
                         style: theme.textTheme.headlineSmall?.copyWith(
                           fontWeight: FontWeight.bold,
                           color: theme.colorScheme.onSurface,
@@ -101,7 +101,7 @@ class AboutUsScreenState extends State<AboutUsScreen> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  'SAVT Assist — это мобильное приложение для управления '
+                  'SAVT — это мобильное приложение для управления '
                   'сервисными запросами и доступа к базе знаний.',
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,

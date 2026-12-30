@@ -763,7 +763,7 @@ class _ControlPanelAppState extends State<ControlPanelApp> {
           navigatorObservers: [
             AppRouteObserver.instance,
           ],
-          title: 'SAVT Assist',
+          title: 'SAVT',
           debugShowCheckedModeBanner: false,
           scrollBehavior: const AppScrollBehavior(),
           themeMode: themeMode,
